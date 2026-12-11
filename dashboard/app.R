@@ -1440,6 +1440,18 @@ server <- function(input, output, session) {
   })
 
   # Términos añadidos por clic desde el buscador de frecuencias (solo esos suben a la lista de evolución)
+  # Lo último que la persona eligió, venga del selector de Tendencias o del de
+  # Medios: al cambiar de pestaña se arrastra, en vez de que cada una vuelva a
+  # su top-2 por defecto. Se intersecta con lo disponible en cada pestaña,
+  # porque un término frecuente en una puede no existir en la otra.
+  seleccion_compartida <- reactiveVal(character(0))
+  observeEvent(input$terminos_evolucion, {
+    if (length(input$terminos_evolucion)) seleccion_compartida(input$terminos_evolucion)
+  }, ignoreNULL = FALSE)
+  observeEvent(input$terminos_medios, {
+    if (length(input$terminos_medios)) seleccion_compartida(input$terminos_medios)
+  }, ignoreNULL = FALSE)
+
   terminos_anadidos_por_clic <- reactiveVal(character(0))
 
   # Términos disponibles para el gráfico de evolución: top 10 + solo los que el usuario ha añadido con clic
@@ -2103,8 +2115,11 @@ server <- function(input, output, session) {
     choices <- setNames(disponibles, disponibles)
     top <- top_10_evol()
     current_input <- isolate(input$terminos_evolucion)
+    compartida <- intersect(isolate(seleccion_compartida()), disponibles)
     top_sel <- if (!is.null(current_input) && length(current_input) > 0) {
       intersect(current_input, top$termino)
+    } else if (length(compartida) > 0) {
+      compartida
     } else {
       if (nrow(top) >= 2) head(top$termino, 2) else if (nrow(top) == 1) top$termino else character(0)
     }
@@ -2126,13 +2141,9 @@ server <- function(input, output, session) {
     )
   })
 
-  # Si el usuario desmarca un término añadido, quitarlo de terminos_anadidos_por_clic
-  observeEvent(input$terminos_evolucion, {
-    anadidos <- terminos_anadidos_por_clic()
-    desmarcados <- setdiff(anadidos, input$terminos_evolucion)
-    if (length(desmarcados) > 0)
-      terminos_anadidos_por_clic(setdiff(anadidos, desmarcados))
-  }, ignoreInit = TRUE, ignoreNULL = FALSE)
+  # Desmarcar un término ya NO lo saca del panel: buscarlo cuesta, y al
+  # quitarlo de la lista había que volver a buscarlo para compararlo otra vez.
+  # La casilla decide si se grafica; la lista guarda lo que la persona trajo.
 
   # Búsqueda parcial: prefix match, exact match primero; agrupar variantes morfológicas por stemming
   resultados_busqueda_termino <- reactive({
@@ -2465,8 +2476,11 @@ server <- function(input, output, session) {
     choices <- setNames(disponibles, disponibles)
     top <- top_10_medios()
     current <- isolate(input$terminos_medios)
+    compartida <- intersect(isolate(seleccion_compartida()), disponibles)
     top_sel <- if (!is.null(current) && length(current) > 0) {
       intersect(current, top$termino)
+    } else if (length(compartida) > 0) {
+      compartida
     } else {
       if (nrow(top) >= 2) head(top$termino, 2) else if (nrow(top) == 1) top$termino else character(0)
     }
@@ -2486,12 +2500,6 @@ server <- function(input, output, session) {
     )
   })
 
-  observeEvent(input$terminos_medios, {
-    anadidos <- terminos_anadidos_por_clic_medios()
-    desmarcados <- setdiff(anadidos, input$terminos_medios)
-    if (length(desmarcados) > 0)
-      terminos_anadidos_por_clic_medios(setdiff(anadidos, desmarcados))
-  }, ignoreInit = TRUE, ignoreNULL = FALSE)
 
   output$frecuencia_termino_medios <- renderUI({
     busq <- trimws(if (is.null(input$busqueda_termino_medios)) "" else input$busqueda_termino_medios)
@@ -3111,6 +3119,9 @@ server <- function(input, output, session) {
   # ---- Evolución del tono (área 100% + línea de tono neto) ----
   sentimiento_evolucion <- reactive({
     f <- fechas(); start <- sent_inicio(f$start); end <- f$end; m <- medio_sel()
+    f <- list(start = start, end = end,
+              anos = as.numeric(difftime(end, start, units = "days")) / 365.25,
+              por_ano = as.numeric(difftime(end, start, units = "days")) / 365.25 > 2)
     cond <- ""; params <- list(start, end)
     if (m != "todos") { params <- c(params, list(m)); cond <- " AND n.fuente = $3" }
     tryCatch(dbGetQuery(pool, paste0("
