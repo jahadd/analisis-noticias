@@ -1445,12 +1445,28 @@ server <- function(input, output, session) {
   # su top-2 por defecto. Se intersecta con lo disponible en cada pestaña,
   # porque un término frecuente en una puede no existir en la otra.
   seleccion_compartida <- reactiveVal(character(0))
+  esperado_para <- function(disponibles) {
+    intersect(isolate(seleccion_compartida()), disponibles)
+  }
   observeEvent(input$terminos_evolucion, {
-    if (length(input$terminos_evolucion)) seleccion_compartida(input$terminos_evolucion)
+    if (!setequal(input$terminos_evolucion, esperado_para(isolate(terminos_evolucion_disponibles()))))
+      seleccion_compartida(input$terminos_evolucion)
   }, ignoreNULL = FALSE)
   observeEvent(input$terminos_medios, {
-    if (length(input$terminos_medios)) seleccion_compartida(input$terminos_medios)
+    if (!setequal(input$terminos_medios, esperado_para(isolate(terminos_medios_disponibles()))))
+      seleccion_compartida(input$terminos_medios)
   }, ignoreNULL = FALSE)
+  observeEvent(seleccion_compartida(), {
+    sel <- seleccion_compartida()
+    if (!length(sel)) return()
+    hacia <- function(id, disponibles, actual) {
+      objetivo <- intersect(sel, disponibles)
+      if (length(objetivo) && !setequal(objetivo, actual))
+        updateCheckboxGroupInput(session, id, selected = objetivo)
+    }
+    hacia("terminos_evolucion", isolate(terminos_evolucion_disponibles()), isolate(input$terminos_evolucion))
+    hacia("terminos_medios", isolate(terminos_medios_disponibles()), isolate(input$terminos_medios))
+  }, ignoreInit = TRUE)
 
   terminos_anadidos_por_clic <- reactiveVal(character(0))
 
