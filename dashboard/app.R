@@ -2381,7 +2381,7 @@ server <- function(input, output, session) {
       })
       tags$div(
         class = "frecuencia-termino-item",
-        `data-term` = t,
+        `data-term` = res$termino[i],
         onclick = onclick_js,
         role = "button",
         nombre_node,
@@ -2705,7 +2705,7 @@ server <- function(input, output, session) {
       })
       tags$div(
         class = "frecuencia-termino-item",
-        `data-term` = t,
+        `data-term` = res$termino[i],
         onclick = onclick_js,
         role = "button",
         nombre_node,
