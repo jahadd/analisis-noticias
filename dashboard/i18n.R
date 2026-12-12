@@ -197,6 +197,7 @@ i18n_strings <- list(
   "sent.subtitle.all_media" = list(es = "Mostrando todos los medios — elige uno para ver su detalle", en = "Showing all outlets — choose one to see its detail"),
   "sent.subtitle.showing_prefix" = list(es = "Mostrando:", en = "Showing:"),
   "sent.no_data" = list(es = "Sin datos de sentimiento para este período todavía.", en = "No sentiment data for this period yet."),
+  "sent.evolution.unclassified" = list(es = "Sin titulares clasificados", en = "No classified headlines"),
   "sent.words.label" = list(es = "Palabras", en = "Words"),
   "sent.words.apply" = list(es = "Filtrar por estas palabras", en = "Filter by these words"),
   "sent.words.hint" = list(

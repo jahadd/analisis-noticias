@@ -3509,6 +3509,21 @@ server <- function(input, output, session) {
     tot <- neg + neu + pos; tot[tot == 0] <- 1L
     net <- round((pos - neg) / tot * 100)
     periodoD <- as.Date(periodos)
+    # El eje X cubre el rango que eligió la persona, no solo el tramo con
+    # titulares clasificados: así el gráfico sigue su cronología, y la parte
+    # sin clasificar se ve marcada en vez de desaparecer.
+    f0 <- fechas()
+    desde_pedido <- max(f0$start, FECHA_DESDE_DASHBOARD)
+    inicio_datos <- sent_inicio(f0$start)
+    eje_desde <- min(desde_pedido, min(periodoD))
+    sombra <- if (inicio_datos > desde_pedido) list(list(
+      type = "rect", xref = "x", yref = "paper", layer = "below",
+      x0 = format(desde_pedido), x1 = format(inicio_datos), y0 = 0, y1 = 1,
+      fillcolor = "rgba(148,163,184,0.12)", line = list(width = 0))) else list()
+    nota <- if (inicio_datos > desde_pedido) list(list(
+      x = format(desde_pedido + as.integer(inicio_datos - desde_pedido) / 2), y = 0.5,
+      xref = "x", yref = "paper", showarrow = FALSE,
+      text = tr("sent.evolution.unclassified"), font = list(size = 12, color = "#94a3b8"))) else list()
     plot_ly() %>%
       add_trace(x = periodoD, y = neg, name = tr("sent.legend.negative"), type = "scatter", mode = "none",
                 stackgroup = "one", groupnorm = "percent", fillcolor = COL_SENT["negativo"],
@@ -3524,7 +3539,9 @@ server <- function(input, output, session) {
                 marker = list(size = 4, color = "#0f172a"),
                 hovertemplate = paste0(tr("sent.chart.hover.net_tone"), "%{y}<extra></extra>")) %>%
       layout(font = list(family = "Inter, sans-serif"),
-        xaxis = list(title = "", showgrid = FALSE),
+        xaxis = list(title = "", showgrid = FALSE, type = "date",
+                     range = c(format(eje_desde), format(f0$end))),
+        shapes = sombra, annotations = nota,
         yaxis = list(title = tr("sent.chart.axis.composition"), ticksuffix = "%", range = c(0, 100), showgrid = FALSE),
         yaxis2 = list(title = tr("sent.legend.net_tone"), overlaying = "y", side = "right", range = c(-100, 100),
                       zeroline = TRUE, zerolinecolor = "#cbd5e1", showgrid = FALSE),
