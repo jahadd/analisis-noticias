@@ -159,41 +159,100 @@ fluidPage(
       $(document).on('shown.bs.tab', function() {
         setTimeout(function() { $(window).trigger('resize'); }, 50);
       });
-      // Solo los cambios hechos por la persona actualizan la selección común.
-      // Shiny también dispara eventos al reconstruir o sincronizar las casillas;
-      // esos eventos no deben reemplazar la elección hecha en la otra pestaña.
-      document.addEventListener('change', function(event) {
-        var input = event.target;
-        if (!event.isTrusted || !input || input.type !== 'checkbox' || !window.Shiny) return;
-        var group = input.closest('#terminos_evolucion, #terminos_medios');
-        if (!group) return;
-        var selected = Array.prototype.map.call(
-          group.querySelectorAll('input[type=checkbox]:checked'),
-          function(box) { return box.value; }
-        );
-        // Reflejar la selección en el otro panel antes de esperar la respuesta
-        // de Shiny. Las consultas de los gráficos pueden tardar varios segundos.
-        var otherId = group.id === 'terminos_evolucion' ? 'terminos_medios' : 'terminos_evolucion';
-        var other = document.getElementById(otherId);
-        if (other) {
-          var options = other.querySelector('.shiny-options-group');
-          selected.forEach(function(value) {
-            var exists = Array.prototype.some.call(other.querySelectorAll('input[type=checkbox]'),
-              function(box) { return box.value === value; });
+      // Mantener la elección local mientras Shiny recalcula y reconstruye los
+      // selectores. Las respuestas tardías no deben reponer marcas antiguas.
+      var selectedWords = null;
+      var savedWordLabels = Object.create(null);
+      var syncQueued = false;
+      function checkedWords(group) {
+        return Array.prototype.map.call(group.querySelectorAll('input[type=checkbox]:checked'),
+          function(box) { return box.value; });
+      }
+      function rememberWord(word, group) {
+        if (savedWordLabels[word]) return;
+        var box = group && Array.prototype.find.call(group.querySelectorAll('input[type=checkbox]'),
+          function(input) { return input.value === word; });
+        if (box) {
+          savedWordLabels[word] = box.closest('label').cloneNode(true);
+        } else {
+          var label = document.createElement('label');
+          label.className = 'checkbox-inline';
+          var input = document.createElement('input');
+          input.type = 'checkbox'; input.value = word;
+          var text = document.createElement('span');
+          text.textContent = word;
+          label.appendChild(input); label.appendChild(text);
+          savedWordLabels[word] = label;
+        }
+      }
+      function applyWords() {
+        if (selectedWords === null) return;
+        ['terminos_evolucion', 'terminos_medios'].forEach(function(id) {
+          var group = document.getElementById(id);
+          if (!group) return;
+          var options = group.querySelector('.shiny-options-group');
+          Object.keys(savedWordLabels).forEach(function(word) {
+            var exists = Array.prototype.some.call(group.querySelectorAll('input[type=checkbox]'),
+              function(box) { return box.value === word; });
             if (exists || !options) return;
-            var source = Array.prototype.find.call(group.querySelectorAll('input[type=checkbox]'),
-              function(box) { return box.value === value; });
-            if (!source) return;
-            var label = source.closest('label').cloneNode(true);
-            label.querySelector('input').name = otherId;
+            var label = savedWordLabels[word].cloneNode(true);
+            label.querySelector('input').name = id;
             options.appendChild(label);
           });
-          Array.prototype.forEach.call(other.querySelectorAll('input[type=checkbox]'),
-            function(box) { box.checked = selected.indexOf(box.value) !== -1; });
-          Shiny.setInputValue(otherId, selected, {priority: 'event'});
-        }
-        Shiny.setInputValue('terminos_compartidos_usuario', {selected: selected}, {priority: 'event'});
+          var changed = false;
+          Array.prototype.forEach.call(group.querySelectorAll('input[type=checkbox]'), function(box) {
+            var shouldCheck = selectedWords.indexOf(box.value) !== -1;
+            if (box.checked !== shouldCheck) { box.checked = shouldCheck; changed = true; }
+          });
+          if (changed && window.Shiny)
+            Shiny.setInputValue(id, selectedWords, {priority: 'event'});
+        });
+      }
+      function queueWords() {
+        if (selectedWords === null || syncQueued) return;
+        syncQueued = true;
+        setTimeout(function() { syncQueued = false; applyWords(); }, 0);
+      }
+      function publishWords() {
+        applyWords();
+        if (!window.Shiny) return;
+        Shiny.setInputValue('terminos_evolucion', selectedWords, {priority: 'event'});
+        Shiny.setInputValue('terminos_medios', selectedWords, {priority: 'event'});
+        Shiny.setInputValue('terminos_compartidos_usuario', {selected: selectedWords}, {priority: 'event'});
+      }
+      document.addEventListener('change', function(event) {
+        var input = event.target;
+        if (!event.isTrusted || !input || input.type !== 'checkbox') return;
+        var group = input.closest('#terminos_evolucion, #terminos_medios');
+        if (!group) return;
+        selectedWords = checkedWords(group);
+        selectedWords.forEach(function(word) { rememberWord(word, group); });
+        publishWords();
       }, true);
+      document.addEventListener('click', function(event) {
+        if (!event.isTrusted) return;
+        var item = event.target.closest('.frecuencia-termino-item[data-term]');
+        if (!item) return;
+        var word = item.getAttribute('data-term');
+        if (selectedWords === null) {
+          var active = document.querySelector('#tabs > .nav-tabs li.active a');
+          var id = active && active.getAttribute('data-value') === 'medios' ?
+            'terminos_medios' : 'terminos_evolucion';
+          var group = document.getElementById(id);
+          selectedWords = group ? checkedWords(group) : [];
+        }
+        if (selectedWords.indexOf(word) === -1) selectedWords.push(word);
+        rememberWord(word, null);
+        publishWords();
+      }, true);
+      $(document).on('change', '#terminos_evolucion, #terminos_medios', queueWords);
+      $(document).on('shiny:connected', function() {
+        var observer = new MutationObserver(queueWords);
+        ['selector_terminos_evol', 'selector_terminos_medios'].forEach(function(id) {
+          var output = document.getElementById(id);
+          if (output) observer.observe(output, {childList: true, subtree: true});
+        });
+      });
       /* Cambio de idioma: ui(request) NO es reactivo en Shiny -- se evalua UNA
          SOLA VEZ por conexion/pagina, asi que el titulo, el sidebar completo,
          los titulos/descripciones de cada grafico y todo lo demas armado
@@ -2322,6 +2381,7 @@ server <- function(input, output, session) {
       })
       tags$div(
         class = "frecuencia-termino-item",
+        `data-term` = t,
         onclick = onclick_js,
         role = "button",
         nombre_node,
@@ -2645,6 +2705,7 @@ server <- function(input, output, session) {
       })
       tags$div(
         class = "frecuencia-termino-item",
+        `data-term` = t,
         onclick = onclick_js,
         role = "button",
         nombre_node,
