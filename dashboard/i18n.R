@@ -212,6 +212,8 @@ i18n_strings <- list(
   "sent.legend.net_tone" = list(es = "Tono neto", en = "Net tone"),
   "sent.chart.hover.net_tone" = list(es = "Tono neto: ", en = "Net tone: "),
   "sent.chart.axis.composition" = list(es = "Composición", en = "Composition"),
+  "chart.download.n_label" = list(es = "n =", en = "n ="),
+  "chart.download.tooltip" = list(es = "Descargar el gráfico con su título", en = "Download chart with its title"),
   "sent.bento.evolution.title" = list(es = "¿Cómo cambió el tono en el tiempo?", en = "How did the tone change over time?"),
   "sent.bento.evolution.hint" = list(
     es = "Composición mensual del tono (100% apilado) y línea de tono neto: porcentaje de positivos menos negativos.",
