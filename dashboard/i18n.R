@@ -146,6 +146,14 @@ i18n_strings <- list(
   "media.network.legend.group" = list(es = "Grupo", en = "Group"),
   "media.network.legend.communities" = list(es = "Comunidades", en = "Communities"),
   "media.network.legend.semantic" = list(es = "Relación semántica", en = "Semantic relationship"),
+  "media.network.focus.label" = list(es = "Centrar en palabras", en = "Focus on words"),
+  "media.network.focus.placeholder" = list(es = "Escribe o elige palabras…", en = "Type or choose words…"),
+  "media.network.focus.hint" = list(
+    es = "Muestra las palabras que aparecen junto a las elegidas en los titulares de este medio. También puedes hacer clic en una palabra de la red.",
+    en = "Shows the words that appear alongside the chosen ones in this outlet's headlines. You can also click a word in the network."
+  ),
+  "media.network.focus.use_bar" = list(es = "Usar las palabras de la barra:", en = "Use the words from the bar:"),
+  "media.network.legend.focus" = list(es = "Palabra elegida", en = "Chosen word"),
   "media.network.slider.semantic_similarity" = list(es = "Similitud semántica mínima", en = "Minimum semantic similarity"),
   "media.volume_evol.select_outlet" = list(es = "Selecciona al menos un medio arriba.", en = "Select at least one outlet above."),
   "media.chart.hover.outlet" = list(es = "Medio: ", en = "Outlet: "),
@@ -189,6 +197,20 @@ i18n_strings <- list(
   "sent.subtitle.all_media" = list(es = "Mostrando todos los medios — elige uno para ver su detalle", en = "Showing all outlets — choose one to see its detail"),
   "sent.subtitle.showing_prefix" = list(es = "Mostrando:", en = "Showing:"),
   "sent.no_data" = list(es = "Sin datos de sentimiento para este período todavía.", en = "No sentiment data for this period yet."),
+  "sent.words.label" = list(es = "Palabras", en = "Words"),
+  "sent.words.apply" = list(es = "Filtrar por estas palabras", en = "Filter by these words"),
+  "sent.words.hint" = list(
+    es = "Se cuentan solo los titulares que contienen alguna de estas palabras, también con o sin tilde y en sus variantes (por ejemplo, «Boric» para «Gabriel Boric»). Puedes cambiarlas en Tendencias o Medios.",
+    en = "Only headlines containing any of these words are counted, with or without accents and including their variants (for example, «Boric» for «Gabriel Boric»). You can change them in Trends or Media."
+  ),
+  "sent.words.none" = list(
+    es = "Elige palabras en Tendencias o Medios para ver el tono solo de los titulares que las contienen.",
+    en = "Choose words in Trends or Media to see the tone of only the headlines that contain them."
+  ),
+  "sent.words.by_outlet_note" = list(
+    es = "Con el filtro de palabras, los medios con menos de 10 titulares no se muestran.",
+    en = "With the word filter on, outlets with fewer than 10 headlines are not shown."
+  ),
   "sent.coverage_notice" = list(
     es = "El análisis de sentimiento cubre titulares desde el <b>%s</b> hasta el <b>%s</b>. Lo que ves abajo corresponde solo a ese período; el resto del rango elegido no tiene titulares clasificados.",
     en = "The sentiment analysis covers headlines from <b>%s</b> to <b>%s</b>. What you see below corresponds only to that period; the rest of the selected range has no classified headlines."

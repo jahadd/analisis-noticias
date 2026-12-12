@@ -98,6 +98,7 @@ onStop(function() {
 })
 
 source("i18n.R")
+source("terminos_alias.R")
 
 # ------------------------------------------------------------------------------
 # UI
@@ -553,6 +554,14 @@ fluidPage(
       .sent-medio .selectize-input.focus { border-color:#0d6efd; box-shadow:0 0 0 3px rgba(13,110,253,0.12); }
       .sent-legend.vals span { font-weight:600; color:#475569; font-size:1.32rem; }
       .sent-paginacion .btn-sm { font-size:1.28rem; border-radius:8px; }
+      /* sentimiento: palabras de la barra común que filtran el tab */
+      .sent-palabras { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:1.4rem; padding:10px 16px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; font-size:1.34rem; color:#475569; }
+      .sent-palabras .lbl { font-size:1.16rem; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:#94a3b8; }
+      .sent-palabras .chips { display:inline-flex; gap:6px; flex-wrap:wrap; }
+      .sent-palabra { display:inline-block; padding:3px 11px; border-radius:20px; background:#e0ecff; color:#1d4ed8; font-weight:600; }
+      .sent-palabras .checkbox { margin:0; }
+      .sent-palabras .hint { flex-basis:100%; margin:0; font-size:1.24rem; color:#94a3b8; }
+      .sent-palabras.vacio .hint { flex-basis:auto; }
       /* === HR SEPARATORS === */
       hr { border: none; border-top: 1px solid #e2e8f0; margin: 1.25rem 0; }
       /* === FORMS & INPUTS === */
@@ -1100,6 +1109,14 @@ fluidPage(
               tags$label(class = "control-label", i18n_tr("media.chart.axis.outlet", lang)),
               selectInput("fuente_red", label = NULL, choices = character(0), selected = NULL)
             ),
+            div(class = "form-group red-foco",
+              selectizeInput("red_foco", i18n_tr("media.network.focus.label", lang),
+                choices = NULL, multiple = TRUE,
+                options = list(create = TRUE, plugins = list("remove_button"),
+                               placeholder = i18n_tr("media.network.focus.placeholder", lang))),
+              uiOutput("red_foco_barra_ui"),
+              tags$p(class = "small-metric", style = "margin:4px 0 0 0;", i18n_tr("media.network.focus.hint", lang))
+            ),
             sliderInput("umbral_coocurrencia", i18n_tr("media.sidebar.min_cooccurrence", lang), min = 2L, max = 50L, value = 5L, step = 1L),
             sliderInput("max_nodos_red", i18n_tr("media.sidebar.max_nodes", lang), min = 10L, max = 150L, value = 50L, step = 10L),
             uiOutput("slider_semantico_red_ui")
@@ -1209,6 +1226,8 @@ fluidPage(
           i18n_tr("tab.sentimiento", lang), value = "sentimiento",
           # Aviso cuando el rango elegido excede la cobertura del análisis de sentimiento
           uiOutput("sent_aviso_rango"),
+          # Palabras de la barra común que filtran todo el tab (si se eligieron)
+          uiOutput("sent_palabras_ui"),
           # FILA SUPERIOR — tono neto (card aparte, acento) + distribución con selector de medio
           div(class = "sent-toprow",
             uiOutput("sent_hero_net"),
@@ -2908,11 +2927,139 @@ server <- function(input, output, session) {
     updateSelectInput(session, "medio_evolucion_concepto", choices = medios, selected = medios[1L])
   })
 
+  # ---- Red centrada en palabras elegidas ----
+  # La tabla titulos_coocurrencia guarda los términos tal como aparecen en el
+  # titular (minúsculas, con compuestos como "Colo Colo"), sin el paso a
+  # nombre canónico ni a lema que sí tiene la barra común. Por eso cada
+  # palabra elegida se busca por todas sus variantes, sin distinguir tildes
+  # (variantes_termino / alias_plano en terminos_alias.R), y en el gráfico
+  # esas variantes se juntan bajo la palabra elegida.
+  SQL_PLANO <- function(col) sprintf(
+    "lower(translate(%s, 'áéíóúüàèìòùäëïöÁÉÍÓÚÜ', 'aeiouuaeiouaeioaeiouu'))", col)
+
+  red_foco <- reactive({
+    x <- input$red_foco
+    x <- unique(trimws(x[!is.na(x)]))
+    x[nzchar(x)]
+  })
+
+  # Opciones del selector: términos más frecuentes del medio, más lo ya elegido.
+  observe({
+    req(input$fuente_red)
+    f <- fechas()
+    top <- tryCatch(dbGetQuery(pool, "
+      SELECT t, SUM(n) AS total FROM (
+        SELECT termino_a AS t, n FROM titulos_coocurrencia
+          WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
+        UNION ALL
+        SELECT termino_b, n FROM titulos_coocurrencia
+          WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
+      ) x GROUP BY t ORDER BY total DESC LIMIT 300",
+      params = list(input$fuente_red, f$start, f$end))$t, error = function(e) character(0))
+    sel <- isolate(red_foco())
+    top <- setdiff(top, all_stopwords())
+    updateSelectizeInput(session, "red_foco", choices = unique(c(sel, top)), selected = sel, server = TRUE)
+  })
+
+  # Atajo para traer las palabras de la barra común.
+  output$red_foco_barra_ui <- renderUI({
+    barra <- seleccion_compartida()
+    if (is.null(barra) || length(barra) == 0L) return(NULL)
+    if (all(barra %in% red_foco())) return(NULL)
+    actionLink("red_usar_barra", paste0(tr("media.network.focus.use_bar"), " ", paste(barra, collapse = ", ")))
+  })
+  red_agregar_foco <- function(palabras) {
+    sel <- unique(c(red_foco(), palabras))
+    updateSelectizeInput(session, "red_foco", choices = sel, selected = sel, server = TRUE)
+  }
+  observeEvent(input$red_usar_barra, red_agregar_foco(isolate(seleccion_compartida())))
+  # Clic en una palabra de la red: se agrega como palabra elegida.
+  observeEvent(event_data("plotly_click", source = "red_palabras"), {
+    ev <- event_data("plotly_click", source = "red_palabras")
+    k <- ev$key
+    if (is.null(k) || length(k) == 0L || is.na(k[[1]]) || !nzchar(k[[1]])) return()
+    red_agregar_foco(as.character(k[[1]]))
+  })
+
+  # Vecinos de las palabras elegidas en el medio: aristas palabra-vecino y,
+  # para que se vea la estructura, también las aristas entre vecinos.
+  coocurrencia_red_foco <- function(foco, f, sw) {
+    planos <- unique(alias_plano(unlist(lapply(foco, variantes_termino), use.names = FALSE)))
+    base_params <- list(input$fuente_red, f$start, f$end,
+                        as.integer(input$umbral_coocurrencia), as.integer(input$max_nodos_red))
+    ph_foco <- paste(sprintf("$%d", seq(6L, length.out = length(planos))), collapse = ", ")
+    ph_sw <- paste(sprintf("$%d", seq(6L + length(planos), length.out = length(sw))), collapse = ", ")
+    pa <- SQL_PLANO("termino_a"); pb <- SQL_PLANO("termino_b")
+    q <- paste0("
+      WITH sw_list(w) AS (SELECT unnest(ARRAY[", ph_sw, "]::text[])),
+      foco(t) AS (SELECT unnest(ARRAY[", ph_foco, "]::text[])),
+      base AS (
+        SELECT termino_a, termino_b, n,
+               ", pa, " IN (SELECT t FROM foco) AS a_foco,
+               ", pb, " IN (SELECT t FROM foco) AS b_foco
+        FROM titulos_coocurrencia
+        WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
+          AND termino_a NOT IN (SELECT w FROM sw_list)
+          AND termino_b NOT IN (SELECT w FROM sw_list)
+      ),
+      ego AS (
+        SELECT termino_a, termino_b, bool_or(a_foco) AS a_foco, bool_or(b_foco) AS b_foco, SUM(n) AS peso
+        FROM base WHERE a_foco OR b_foco
+        GROUP BY termino_a, termino_b
+      ),
+      vecinos AS (
+        SELECT t FROM (
+          SELECT termino_b AS t, peso FROM ego WHERE a_foco AND NOT b_foco
+          UNION ALL
+          SELECT termino_a, peso FROM ego WHERE b_foco AND NOT a_foco
+        ) x GROUP BY t ORDER BY SUM(peso) DESC LIMIT $5
+      )
+      SELECT termino_a, termino_b, peso FROM ego
+      WHERE (a_foco OR termino_a IN (SELECT t FROM vecinos))
+        AND (b_foco OR termino_b IN (SELECT t FROM vecinos))
+      UNION ALL
+      SELECT * FROM (
+        SELECT b.termino_a, b.termino_b, SUM(b.n) AS peso
+        FROM base b
+        JOIN vecinos va ON va.t = b.termino_a
+        JOIN vecinos vb ON vb.t = b.termino_b
+        GROUP BY b.termino_a, b.termino_b
+        HAVING SUM(b.n) >= $4
+        ORDER BY peso DESC
+        LIMIT 400
+      ) entre_vecinos
+    ")
+    d <- tryCatch(
+      dbGetQuery(pool, q, params = c(base_params, as.list(planos), as.list(sw))),
+      error = function(e) data.frame(termino_a = character(), termino_b = character(), peso = integer()))
+    if (nrow(d) == 0L) return(d)
+    d$peso <- as.numeric(d$peso)
+    # Juntar las variantes de cada palabra elegida bajo esa palabra.
+    etiqueta <- function(x) {
+      px <- alias_plano(x)
+      for (w in foco) {
+        hit <- px %in% alias_plano(variantes_termino(w))
+        x[hit] <- w
+      }
+      x
+    }
+    a <- etiqueta(d$termino_a); b <- etiqueta(d$termino_b)
+    d <- data.frame(termino_a = pmin(a, b), termino_b = pmax(a, b), peso = d$peso, stringsAsFactors = FALSE)
+    d <- d[d$termino_a != d$termino_b, , drop = FALSE]
+    if (nrow(d) == 0L) return(d)
+    d <- aggregate(peso ~ termino_a + termino_b, data = d, FUN = sum)
+    # El mínimo de co-ocurrencias se aplica después de juntar variantes
+    # ("tohá" + "toha"), para no perder aristas repartidas entre ellas.
+    d[d$peso >= as.integer(input$umbral_coocurrencia), , drop = FALSE]
+  }
+
   # Reactivo: datos de la red de co-ocurrencia
   coocurrencia_red <- reactive({
     req(input$fuente_red, input$umbral_coocurrencia, input$max_nodos_red)
     f <- fechas()
     sw <- all_stopwords()
+    foco <- red_foco()
+    if (length(foco) > 0L) return(coocurrencia_red_foco(foco, f, sw))
     ph_sw <- paste(sprintf("$%d", seq(6L, length.out = length(sw))), collapse = ", ")
     q <- paste0("
       WITH sw_list(w) AS (SELECT unnest(ARRAY[", ph_sw, "]::text[])),
@@ -3005,7 +3152,7 @@ server <- function(input, output, session) {
       edge_x <- c(edge_x, coords[i1, 1], coords[i2, 1], NA)
       edge_y <- c(edge_y, coords[i1, 2], coords[i2, 2], NA)
     }
-    p <- plot_ly() %>%
+    p <- plot_ly(source = "red_palabras") %>%
       add_trace(
         x = edge_x, y = edge_y,
         type = "scatter", mode = "lines",
@@ -3031,8 +3178,20 @@ server <- function(input, output, session) {
           line = list(color = "#ffffff", width = 1.5)
         ),
         customdata = grado[idx],
+        key = nodo_ids[idx],
         hovertemplate = paste0("<b>%{text}</b><br>", tr("media.network.hover.connections"), "%{customdata}<extra></extra>"),
         showlegend = TRUE
+      )
+    }
+    # Anillo sobre las palabras elegidas
+    idx_foco <- which(nodo_ids %in% isolate(red_foco()))
+    if (length(idx_foco) > 0L) {
+      p <- p %>% add_trace(
+        x = coords[idx_foco, 1], y = coords[idx_foco, 2],
+        type = "scatter", mode = "markers",
+        name = tr("media.network.legend.focus"),
+        marker = list(size = 30, color = "rgba(0,0,0,0)", line = list(color = "#0f172a", width = 3)),
+        hoverinfo = "skip", showlegend = TRUE
       )
     }
     if (store_disponible() && !is.null(input$umbral_semantico)) {
@@ -3083,24 +3242,26 @@ server <- function(input, output, session) {
       plot_bgcolor = "#fafafa",
       paper_bgcolor = "#fafafa"
     ) %>%
-      config(displayModeBar = FALSE, responsive = TRUE)
+      config(displayModeBar = FALSE, responsive = TRUE) %>%
+      event_register("plotly_click")
   })
 
   # Reactivo: sentimiento por fuente
   sentimiento_por_fuente <- reactive({
     f <- fechas()
     start <- sent_inicio(f$start)
-    q <- "
+    fp <- sent_con_palabras("", list(start, f$end))
+    q <- paste0("
       SELECT n.fuente AS medio, ns.sentimiento, COUNT(*) AS n
       FROM noticias n
       JOIN noticias_sentimiento ns ON ns.id = n.id
-      WHERE n.fecha >= $1 AND n.fecha <= $2
+      WHERE n.fecha >= $1 AND n.fecha <= $2", fp$cond, "
       GROUP BY n.fuente, ns.sentimiento
       ORDER BY n.fuente, ns.sentimiento
-    "
+    ")
     tryCatch(
       {
-        r <- dbGetQuery(pool, q, params = list(start, f$end))
+        r <- dbGetQuery(pool, q, params = fp$params)
         if (nrow(r) > 0L) r$n <- as.integer(as.numeric(r$n))
         r
       },
@@ -3141,6 +3302,41 @@ server <- function(input, output, session) {
   })
   # al cambiar de medio, resetear el filtro de tono
   observeEvent(medio_sel(), { tono_sel("todos") }, ignoreInit = TRUE)
+
+  # ---- Filtro por las palabras de la barra común ----
+  # Se filtra solo cuando la persona eligió palabras en Tendencias o Medios
+  # (seleccion_compartida() no es NULL): las 2 que Tendencias marca por
+  # defecto al cargar no cuentan como elección. Un titular entra si contiene
+  # CUALQUIERA de las palabras o sus variantes (ver terminos_alias.R).
+  sent_palabras <- reactive({
+    sel <- seleccion_compartida()
+    if (is.null(sel)) character(0) else sel
+  })
+  sent_patron <- reactive({
+    if (isFALSE(input$sent_usar_palabras)) return(NULL)
+    patron_titulares(sent_palabras())
+  })
+  # Agrega "AND n.titulo ~* $k" a la condición SQL de una consulta del tab.
+  sent_con_palabras <- function(cond, params) {
+    pat <- sent_patron()
+    if (is.null(pat)) return(list(cond = cond, params = params))
+    params <- c(params, list(pat))
+    list(cond = paste0(cond, sprintf(" AND n.titulo ~* $%d", length(params))), params = params)
+  }
+  output$sent_palabras_ui <- renderUI({
+    sel <- sent_palabras()
+    if (length(sel) == 0L)
+      return(div(class = "sent-palabras vacio",
+        tags$span(class = "lbl", tr("sent.words.label")),
+        tags$span(class = "hint", tr("sent.words.none"))))
+    usar <- isolate(input$sent_usar_palabras)
+    if (is.null(usar)) usar <- TRUE
+    div(class = "sent-palabras",
+      tags$span(class = "lbl", tr("sent.words.label")),
+      tags$span(class = "chips", lapply(sel, function(w) tags$span(class = "sent-palabra", w))),
+      checkboxInput("sent_usar_palabras", tr("sent.words.apply"), value = usar),
+      tags$p(class = "hint", tr("sent.words.hint")))
+  })
   # subtítulo dinámico
   output$sent_subtitulo <- renderUI({
     m <- medio_sel()
@@ -3201,6 +3397,7 @@ server <- function(input, output, session) {
   sent_counts_rango <- function(start, end, medio = "todos") {
     cond <- ""; params <- list(start, end)
     if (medio != "todos") { params <- c(params, list(medio)); cond <- " AND n.fuente = $3" }
+    fp <- sent_con_palabras(cond, params); cond <- fp$cond; params <- fp$params
     r <- tryCatch(dbGetQuery(pool, paste0("
       SELECT ns.sentimiento, COUNT(*)::int n
       FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id
@@ -3290,6 +3487,7 @@ server <- function(input, output, session) {
               por_ano = as.numeric(difftime(end, start, units = "days")) / 365.25 > 2)
     cond <- ""; params <- list(start, end)
     if (m != "todos") { params <- c(params, list(m)); cond <- " AND n.fuente = $3" }
+    fp <- sent_con_palabras(cond, params); cond <- fp$cond; params <- fp$params
     tryCatch(dbGetQuery(pool, paste0("
       SELECT date_trunc('", gran_tiempo(f), "', n.fecha)::date AS periodo, ns.sentimiento, COUNT(*)::int n
       FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id
@@ -3375,6 +3573,7 @@ server <- function(input, output, session) {
         div(class = "chart-card",
           h4(tr("sent.bento.by_outlet.title")),
           tags$p(class = "small-metric", tr("sent.bento.by_outlet.hint")),
+          if (!is.null(sent_patron())) tags$p(class = "small-metric", tr("sent.words.by_outlet_note")),
           plotlyOutput("grafico_sentimiento_por_fuente", height = "640px")))
     } else {
       evo
@@ -3407,9 +3606,10 @@ server <- function(input, output, session) {
     if (nzchar(medio) && medio != "todos") {
       params <- c(params, list(medio)); conds <- paste0(conds, sprintf(" AND n.fuente = $%d", length(params)))
     }
-    list(conds = conds, params = params)
+    fp <- sent_con_palabras(conds, params)
+    list(conds = fp$cond, params = fp$params)
   })
-  observeEvent(list(tono_sel(), medio_sel(), fechas()), { sent_pagina(1L) }, ignoreInit = TRUE)
+  observeEvent(list(tono_sel(), medio_sel(), fechas(), sent_patron()), { sent_pagina(1L) }, ignoreInit = TRUE)
   sent_titulares_total <- reactive({
     fp <- sent_filtros_sql()
     tryCatch(dbGetQuery(pool, paste0(
