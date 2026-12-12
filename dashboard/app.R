@@ -159,6 +159,20 @@ fluidPage(
       $(document).on('shown.bs.tab', function() {
         setTimeout(function() { $(window).trigger('resize'); }, 50);
       });
+      // Solo los cambios hechos por la persona actualizan la selección común.
+      // Shiny también dispara eventos al reconstruir o sincronizar las casillas;
+      // esos eventos no deben reemplazar la elección hecha en la otra pestaña.
+      document.addEventListener('change', function(event) {
+        var input = event.target;
+        if (!event.isTrusted || !input || input.type !== 'checkbox' || !window.Shiny) return;
+        var group = input.closest('#terminos_evolucion, #terminos_medios');
+        if (!group) return;
+        var selected = Array.prototype.map.call(
+          group.querySelectorAll('input[type=checkbox]:checked'),
+          function(box) { return box.value; }
+        );
+        Shiny.setInputValue('terminos_compartidos_usuario', {selected: selected}, {priority: 'event'});
+      }, true);
       /* Cambio de idioma: ui(request) NO es reactivo en Shiny -- se evalua UNA
          SOLA VEZ por conexion/pagina, asi que el titulo, el sidebar completo,
          los titulos/descripciones de cada grafico y todo lo demas armado
@@ -1439,38 +1453,33 @@ server <- function(input, output, session) {
     out
   })
 
-  # Términos añadidos por clic desde el buscador de frecuencias (solo esos suben a la lista de evolución)
-  # Lo último que la persona eligió, venga del selector de Tendencias o del de
-  # Medios: al cambiar de pestaña se arrastra, en vez de que cada una vuelva a
-  # su top-2 por defecto. Se intersecta con lo disponible en cada pestaña,
-  # porque un término frecuente en una puede no existir en la otra.
-  seleccion_compartida <- reactiveVal(character(0))
-  esperado_para <- function(disponibles) {
-    intersect(isolate(seleccion_compartida()), disponibles)
-  }
-  observeEvent(input$terminos_evolucion, {
-    if (!setequal(input$terminos_evolucion, esperado_para(isolate(terminos_evolucion_disponibles()))))
-      seleccion_compartida(input$terminos_evolucion)
-  }, ignoreNULL = FALSE)
-  observeEvent(input$terminos_medios, {
-    if (!setequal(input$terminos_medios, esperado_para(isolate(terminos_medios_disponibles()))))
-      seleccion_compartida(input$terminos_medios)
-  }, ignoreNULL = FALSE)
-  observeEvent(seleccion_compartida(), {
-    sel <- seleccion_compartida()
-    if (!length(sel)) return()
+  # La selección solo cambia ante un clic real en las casillas o en un resultado
+  # de búsqueda. NULL significa que todavía no hubo elección y permite mostrar
+  # el top-2 inicial; character(0) significa que se desmarcaron todas.
+  seleccion_compartida <- reactiveVal(NULL)
+  terminos_anadidos_por_clic <- reactiveVal(character(0))
+  observeEvent(input$terminos_compartidos_usuario, {
+    sel <- as.character(unlist(input$terminos_compartidos_usuario$selected, use.names = FALSE))
+    seleccion_compartida(sel)
+    # Guardar también los términos que llegaron desde la otra pestaña. Quitar
+    # la marca no los elimina de la lista de casillas.
+    terminos_anadidos_por_clic(unique(c(terminos_anadidos_por_clic(), sel)))
+  })
+  sincronizar_seleccion <- function() {
+    sel <- isolate(seleccion_compartida())
+    if (is.null(sel)) return()
     hacia <- function(id, disponibles, actual) {
       objetivo <- intersect(sel, disponibles)
-      if (length(objetivo) && !setequal(objetivo, actual))
+      if (!setequal(objetivo, actual))
         updateCheckboxGroupInput(session, id, selected = objetivo)
     }
     hacia("terminos_evolucion", isolate(terminos_evolucion_disponibles()), isolate(input$terminos_evolucion))
     hacia("terminos_medios", isolate(terminos_medios_disponibles()), isolate(input$terminos_medios))
-  }, ignoreInit = TRUE)
+  }
+  observeEvent(seleccion_compartida(), sincronizar_seleccion(), ignoreNULL = TRUE)
+  observeEvent(input$tabs, sincronizar_seleccion(), ignoreInit = TRUE)
 
-  terminos_anadidos_por_clic <- reactiveVal(character(0))
-
-  # Términos disponibles para el gráfico de evolución: top 10 + solo los que el usuario ha añadido con clic
+  # Términos disponibles: top 10 y palabras guardadas desde cualquiera de las pestañas.
   terminos_evolucion_disponibles <- reactive({
     top <- top_10_evol()
     anadidos <- terminos_anadidos_por_clic()
@@ -1894,7 +1903,8 @@ server <- function(input, output, session) {
   })
 
   # ---- Pestaña Medios: conceptos por medio ----
-  terminos_anadidos_por_clic_medios <- reactiveVal(character(0))
+  # Las palabras buscadas quedan disponibles en ambos paneles.
+  terminos_anadidos_por_clic_medios <- terminos_anadidos_por_clic
 
   # Top 10 términos para el selector de Medios (misma lógica que Tendencias)
   top_10_medios <- reactive({
@@ -2190,18 +2200,14 @@ server <- function(input, output, session) {
     choices <- setNames(disponibles, disponibles)
     top <- top_10_evol()
     current_input <- isolate(input$terminos_evolucion)
-    compartida <- intersect(isolate(seleccion_compartida()), disponibles)
-    top_sel <- if (!is.null(current_input) && length(current_input) > 0) {
-      intersect(current_input, top$termino)
-    } else if (length(compartida) > 0) {
-      compartida
+    compartida <- isolate(seleccion_compartida())
+    selected <- if (!is.null(compartida)) {
+      intersect(compartida, disponibles)
+    } else if (!is.null(current_input) && length(current_input) > 0) {
+      intersect(current_input, disponibles)
     } else {
       if (nrow(top) >= 2) head(top$termino, 2) else if (nrow(top) == 1) top$termino else character(0)
     }
-    # Siempre incluir todos los términos añadidos por clic (evita la race condition)
-    selected <- unique(c(top_sel, intersect(anadidos, disponibles)))
-    if (length(selected) == 0)
-      selected <- head(disponibles, min(2L, length(disponibles)))
     div(class = "term-chips-box",
       tags$label(class = "control-label", style = "display: block; margin-bottom: 6px;",
         tr("trends.terms_compare.label")
@@ -2307,12 +2313,14 @@ server <- function(input, output, session) {
     )
   })
 
-  # Al hacer clic en una casilla de resultado de búsqueda, se añade solo ese término a la lista y al gráfico de evolución
+  # Al elegir un resultado de búsqueda, se agrega a ambos paneles y se marca.
   observeEvent(input$termo_añadir_evol, {
     term <- input$termo_añadir_evol
     if (is.null(term) || !nzchar(trimws(term))) return()
+    sel <- isolate(seleccion_compartida())
+    if (is.null(sel)) sel <- isolate(input$terminos_evolucion)
+    seleccion_compartida(unique(c(sel, term)))
     terminos_anadidos_por_clic(unique(c(terminos_anadidos_por_clic(), term)))
-    # selector_terminos_evol se re-renderiza solo con el nuevo término ya seleccionado
   })
 
   output$grafico_evolucion <- renderPlotly({
@@ -2551,16 +2559,14 @@ server <- function(input, output, session) {
     choices <- setNames(disponibles, disponibles)
     top <- top_10_medios()
     current <- isolate(input$terminos_medios)
-    compartida <- intersect(isolate(seleccion_compartida()), disponibles)
-    top_sel <- if (!is.null(current) && length(current) > 0) {
-      intersect(current, top$termino)
-    } else if (length(compartida) > 0) {
-      compartida
+    compartida <- isolate(seleccion_compartida())
+    selected <- if (!is.null(compartida)) {
+      intersect(compartida, disponibles)
+    } else if (!is.null(current) && length(current) > 0) {
+      intersect(current, disponibles)
     } else {
       if (nrow(top) >= 2) head(top$termino, 2) else if (nrow(top) == 1) top$termino else character(0)
     }
-    selected <- unique(c(top_sel, intersect(anadidos, disponibles)))
-    if (length(selected) == 0) selected <- head(disponibles, min(2L, length(disponibles)))
     div(class = "term-chips-box",
       tags$label(class = "control-label", style = "display: block; margin-bottom: 6px;",
         tr("media.sidebar.terms_for_chart")
@@ -2633,6 +2639,9 @@ server <- function(input, output, session) {
   observeEvent(input$termo_añadir_medios, {
     term <- input$termo_añadir_medios
     if (is.null(term) || !nzchar(trimws(term))) return()
+    sel <- isolate(seleccion_compartida())
+    if (is.null(sel)) sel <- isolate(input$terminos_medios)
+    seleccion_compartida(unique(c(sel, term)))
     terminos_anadidos_por_clic_medios(unique(c(terminos_anadidos_por_clic_medios(), term)))
   })
 
