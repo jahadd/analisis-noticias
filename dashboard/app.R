@@ -2944,6 +2944,7 @@ server <- function(input, output, session) {
   })
 
   # Opciones del selector: términos más frecuentes del medio, más lo ya elegido.
+  red_opciones <- reactiveVal(character(0))
   observe({
     req(input$fuente_red)
     f <- fechas()
@@ -2958,6 +2959,7 @@ server <- function(input, output, session) {
       params = list(input$fuente_red, f$start, f$end))$t, error = function(e) character(0))
     sel <- isolate(red_foco())
     top <- setdiff(top, all_stopwords())
+    red_opciones(top)
     updateSelectizeInput(session, "red_foco", choices = unique(c(sel, top)), selected = sel, server = TRUE)
   })
 
@@ -2969,13 +2971,16 @@ server <- function(input, output, session) {
     actionLink("red_usar_barra", paste0(tr("media.network.focus.use_bar"), " ", paste(barra, collapse = ", ")))
   })
   red_agregar_foco <- function(palabras) {
-    sel <- unique(c(red_foco(), palabras))
-    updateSelectizeInput(session, "red_foco", choices = sel, selected = sel, server = TRUE)
+    sel <- unique(c(isolate(red_foco()), palabras))
+    updateSelectizeInput(session, "red_foco", choices = unique(c(sel, isolate(red_opciones()))),
+                         selected = sel, server = TRUE)
   }
   observeEvent(input$red_usar_barra, red_agregar_foco(isolate(seleccion_compartida())))
   # Clic en una palabra de la red: se agrega como palabra elegida.
-  observeEvent(event_data("plotly_click", source = "red_palabras"), {
-    ev <- event_data("plotly_click", source = "red_palabras")
+  # suppressWarnings: antes del primer dibujo de la red, plotly avisa que la
+  # fuente "red_palabras" aún no está registrada.
+  observeEvent(suppressWarnings(event_data("plotly_click", source = "red_palabras")), {
+    ev <- suppressWarnings(event_data("plotly_click", source = "red_palabras"))
     k <- ev$key
     if (is.null(k) || length(k) == 0L || is.na(k[[1]]) || !nzchar(k[[1]])) return()
     red_agregar_foco(as.character(k[[1]]))
