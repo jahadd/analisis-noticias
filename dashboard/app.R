@@ -171,6 +171,27 @@ fluidPage(
           group.querySelectorAll('input[type=checkbox]:checked'),
           function(box) { return box.value; }
         );
+        // Reflejar la selección en el otro panel antes de esperar la respuesta
+        // de Shiny. Las consultas de los gráficos pueden tardar varios segundos.
+        var otherId = group.id === 'terminos_evolucion' ? 'terminos_medios' : 'terminos_evolucion';
+        var other = document.getElementById(otherId);
+        if (other) {
+          var options = other.querySelector('.shiny-options-group');
+          selected.forEach(function(value) {
+            var exists = Array.prototype.some.call(other.querySelectorAll('input[type=checkbox]'),
+              function(box) { return box.value === value; });
+            if (exists || !options) return;
+            var source = Array.prototype.find.call(group.querySelectorAll('input[type=checkbox]'),
+              function(box) { return box.value === value; });
+            if (!source) return;
+            var label = source.closest('label').cloneNode(true);
+            label.querySelector('input').name = otherId;
+            options.appendChild(label);
+          });
+          Array.prototype.forEach.call(other.querySelectorAll('input[type=checkbox]'),
+            function(box) { box.checked = selected.indexOf(box.value) !== -1; });
+          Shiny.setInputValue(otherId, selected, {priority: 'event'});
+        }
         Shiny.setInputValue('terminos_compartidos_usuario', {selected: selected}, {priority: 'event'});
       }, true);
       /* Cambio de idioma: ui(request) NO es reactivo en Shiny -- se evalua UNA
