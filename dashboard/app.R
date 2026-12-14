@@ -15,6 +15,10 @@ suppressPackageStartupMessages({
   if (requireNamespace("httr2", quietly = TRUE)) library(httr2)
 })
 
+# No enviar al navegador el texto de errores internos (SQL, rutas, etc.):
+# Shiny muestra un mensaje genérico y el detalle queda en el log del servidor.
+options(shiny.sanitize.errors = TRUE)
+
 # ------------------------------------------------------------------------------
 # Cargar .env desde dashboard/ o raíz (Paginaweb) y configurar pool
 # ------------------------------------------------------------------------------
@@ -313,6 +317,9 @@ fluidPage(
         applyBabelLanguage(this.getAttribute('data-babel-lang'));
       });
       window.addEventListener('message', function(event) {
+        // Solo aceptar mensajes del mismo origen (el sitio padre sirve este
+        // dashboard bajo /shiny/ en su mismo dominio).
+        if (event.origin !== window.location.origin) return;
         if (event.data && event.data.type === 'babelos-language') {
           applyBabelLanguage(event.data.language);
         }
@@ -2496,8 +2503,10 @@ server <- function(input, output, session) {
     if (is.null(res) || nrow(res) == 0)
       return(tags$p(class = "frecuencia-termino-msg", paste0(tr("trends.term_search.no_match"), " \"", busq, "\".")))
     items <- lapply(seq_len(nrow(res)), function(i) {
-      term_esc <- gsub("\\\\", "\\\\\\\\", gsub("'", "\\\\'", res$termino[i], fixed = TRUE), fixed = TRUE)
-      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_evol', '%s', {priority: 'event'})", term_esc)
+      # Literal JS seguro (comillas, barras, saltos de línea) vía JSON; el
+      # atributo onclick lo escapa luego htmltools para HTML.
+      term_js <- as.character(jsonlite::toJSON(res$termino[i], auto_unbox = TRUE))
+      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_evol', %s, {priority: 'event'})", term_js)
       nombre_node <- local({
         t <- res$termino[i]
         variantes_lema <- LEMAS_INVERSO[[t]]
@@ -2770,10 +2779,19 @@ server <- function(input, output, session) {
 
   output$tabla_noticias <- renderTable({
     t <- tabla_noticias()
-    if (nrow(t) == 0) return(setNames(data.frame(tr("trends.table.no_news_page")), " "))
-    t$url <- paste0('<a href="', t$url, '" target="_blank" rel="noopener">', tr("trends.table.col.link"), '</a>')
-    t$titulo <- substr(t$titulo, 1, 70)
-    t$fecha <- as.character(t$fecha)
+    if (nrow(t) == 0) return(setNames(data.frame(htmltools::htmlEscape(tr("trends.table.no_news_page"))), " "))
+    # sanitize.text.function es la identidad (para poder mostrar el enlace),
+    # así que TODO texto que viene de la BD (titulares/URLs scrapeados) se
+    # escapa aquí. El enlace solo se arma si la URL es http(s).
+    esc <- function(x) { x <- as.character(x); ifelse(is.na(x), "", htmltools::htmlEscape(x)) }
+    texto_enlace <- tr("trends.table.col.link")
+    t$url <- vapply(as.character(t$url), function(u) {
+      if (is.na(u) || !grepl("^https?://", u, ignore.case = TRUE)) return("")
+      as.character(tags$a(href = u, target = "_blank", rel = "noopener noreferrer", texto_enlace))
+    }, character(1L), USE.NAMES = FALSE)
+    t$titulo <- esc(substr(t$titulo, 1, 70))
+    t$fecha <- esc(t$fecha)
+    t$medio <- esc(t$medio)
     names(t)[names(t) == "titulo"] <- tr("trends.table.col.title")
     names(t)[names(t) == "fecha"] <- tr("trends.table.col.date")
     names(t)[names(t) == "medio"] <- tr("trends.table.col.media")
@@ -2820,8 +2838,10 @@ server <- function(input, output, session) {
     if (is.null(res) || nrow(res) == 0)
       return(tags$p(class = "frecuencia-termino-msg", paste0(tr("trends.term_search.no_match"), " \"", busq, "\".")))
     items <- lapply(seq_len(nrow(res)), function(i) {
-      term_esc <- gsub("\\\\", "\\\\\\\\", gsub("'", "\\\\'", res$termino[i], fixed = TRUE), fixed = TRUE)
-      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_medios', '%s', {priority: 'event'})", term_esc)
+      # Literal JS seguro (comillas, barras, saltos de línea) vía JSON; el
+      # atributo onclick lo escapa luego htmltools para HTML.
+      term_js <- as.character(jsonlite::toJSON(res$termino[i], auto_unbox = TRUE))
+      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_medios', %s, {priority: 'event'})", term_js)
       nombre_node <- local({
         t <- res$termino[i]
         variantes_lema <- LEMAS_INVERSO[[t]]
@@ -3878,7 +3898,7 @@ server <- function(input, output, session) {
       params = list(start, end)), error = function(e) NULL)
     if (is.null(m) || is.na(m$total) || m$total == 0L) return(NULL)
     cob <- round(100 * m$clasif / m$total)
-    modelo <- if (is.na(m$modelo)) "—" else m$modelo
+    modelo <- if (is.na(m$modelo)) "—" else htmltools::htmlEscape(m$modelo)
     conf <- if (is.na(m$conf)) "s/d" else paste0(m$conf, "%")
     div(class = "sent-meta", HTML(sprintf(
       tr("sent.meta.coverage"),
