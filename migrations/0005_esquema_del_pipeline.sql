@@ -74,3 +74,35 @@ BEGIN
   END IF;
 END
 $$;
+
+-- Dueño: si esta migración la corre otro usuario (p. ej. el superusuario de
+-- migrate.py), los objetos que acaba de crear pasan al dueño de la tabla
+-- noticias, que es quien corre el pipeline: así puede escribir en las tablas
+-- y hacer REFRESH de las vistas materializadas. No toca objetos que ya
+-- tenían otro dueño.
+DO $$
+DECLARE
+  dueno name;
+  objeto record;
+BEGIN
+  SELECT tableowner INTO dueno FROM pg_tables
+   WHERE schemaname = 'public' AND tablename = 'noticias';
+  IF dueno IS NULL OR dueno = current_user THEN
+    RETURN;
+  END IF;
+  FOR objeto IN
+    SELECT c.relname, c.relkind FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname IN ('analisis_cobertura', 'sentimiento_errores',
+                         'mv_terminos_mensuales', 'mv_terminos_por_medio_mensuales')
+       AND pg_get_userbyid(c.relowner) = current_user
+  LOOP
+    IF objeto.relkind = 'm' THEN
+      EXECUTE format('ALTER MATERIALIZED VIEW public.%I OWNER TO %I', objeto.relname, dueno);
+    ELSE
+      EXECUTE format('ALTER TABLE public.%I OWNER TO %I', objeto.relname, dueno);
+    END IF;
+  END LOOP;
+END
+$$;
