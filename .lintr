@@ -5,7 +5,7 @@ linters: linters_with_defaults(
     class_equals_linter(),
     seq_linter(),
     vector_logic_linter(),
-    browser_linter()
+    undesirable_function_linter(fun = list(browser = NULL, debug = NULL))
   )
 encoding: "UTF-8"
 exclusions: list("dashboard/renv")
