@@ -26,6 +26,7 @@ source("config/conexion.R", local = TRUE, encoding = "UTF-8")
 source("i18n.R")
 source("terminos_alias.R")
 
+source("ui/recursos.R", local = TRUE, encoding = "UTF-8")
 source("ui/ui.R", local = TRUE, encoding = "UTF-8")
 
 # ------------------------------------------------------------------------------
