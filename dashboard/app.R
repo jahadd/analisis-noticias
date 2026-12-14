@@ -61,6 +61,11 @@ pg_db       <- Sys.getenv("PGDATABASE_NOTICIAS", Sys.getenv("PGDATABASE", "notic
 
 ollama_base_url <- Sys.getenv("OLLAMA_HOST", "http://localhost:11434")
 
+# Límite por consulta (formato PostgreSQL: 30s, 1500ms, 2min). Se valida
+# porque se interpola en un SET (no admite parámetros).
+pg_statement_timeout <- Sys.getenv("PG_STATEMENT_TIMEOUT", "30s")
+if (!grepl("^[0-9]+(ms|s|min)?$", pg_statement_timeout)) pg_statement_timeout <- "30s"
+
 pool_global <- NULL
 
 get_pool <- function() {
@@ -75,10 +80,18 @@ get_pool <- function() {
       dbname = pg_db,
       onCreate = function(con) {
         tryCatch(dbExecute(con, "SET work_mem = '64MB'"), error = function(e) NULL)
+        # Cortar consultas desbocadas (p. ej. regex sobre todos los titulares)
+        # para que no retengan conexiones del pool indefinidamente.
+        tryCatch(dbExecute(con, paste0("SET statement_timeout = '", pg_statement_timeout, "'")),
+                 error = function(e) message("Aviso: no se pudo fijar statement_timeout: ", e$message))
       }
     )
-    con_tmp <- poolCheckout(pool_global)
+    # TODO(dueño): mover estas vistas a una migración y conectar el dashboard
+    # con un rol de solo lectura (hoy el rol del dashboard necesita permiso de
+    # CREATE para esto). Mientras tanto, un fallo aquí no debe tumbar la app.
+    con_tmp <- NULL
     tryCatch({
+      con_tmp <- poolCheckout(pool_global)
       dbExecute(con_tmp, "
         CREATE OR REPLACE VIEW terminos_unificados_diarios AS
           SELECT termino, fecha, frecuencia FROM titulos_terminos_diarios
@@ -91,8 +104,8 @@ get_pool <- function() {
           UNION ALL
           SELECT ngrama AS termino, fecha, fuente, n AS frecuencia FROM titulos_ngramas_por_medio
       ")
-    }, error = function(e) message("Aviso: no se pudieron crear las vistas unificadas: ", e$message))
-    poolReturn(con_tmp)
+    }, error = function(e) message("Aviso: no se pudieron crear las vistas unificadas: ", e$message),
+    finally = if (!is.null(con_tmp)) poolReturn(con_tmp))
   }
   pool_global
 }
@@ -1436,6 +1449,8 @@ server <- function(input, output, session) {
   observeEvent(input$tabs, log_interaccion("cambio_pestana", input$tabs), ignoreInit = TRUE)
   observeEvent(input$tabs_medios, log_interaccion("cambio_subpestana_medios", input$tabs_medios), ignoreInit = TRUE)
 
+  # También lo usan las consultas de la tabla de noticias (regex ~* sobre
+  # titulares), para no lanzar una consulta por cada tecla.
   busqueda_titulo_debounced <- debounce(reactive(input$busqueda_titulo), millis = 1500)
   observeEvent(busqueda_titulo_debounced(), {
     v <- trimws(busqueda_titulo_debounced())
@@ -1862,7 +1877,7 @@ server <- function(input, output, session) {
   total_noticias_rango <- reactive({
     f <- fechas_noticias()
     start <- f$start
-    busq <- trimws(if (is.null(input$busqueda_titulo)) "" else input$busqueda_titulo)
+    busq <- trimws(if (is.null(busqueda_titulo_debounced())) "" else busqueda_titulo_debounced())
     medio <- if (is.null(input$filtro_medio_noticias) || input$filtro_medio_noticias == "todos") NULL else input$filtro_medio_noticias
 
     ids_sem <- ids_semanticos_tabla()
@@ -1894,7 +1909,7 @@ server <- function(input, output, session) {
 
   page_noticias <- reactiveVal(1L)
   observeEvent(fechas(), { page_noticias(1L) })
-  observeEvent(input$busqueda_titulo, { page_noticias(1L) }, ignoreInit = TRUE)
+  observeEvent(busqueda_titulo_debounced(), { page_noticias(1L) }, ignoreInit = TRUE)
   observeEvent(input$filtro_medio_noticias, { page_noticias(1L) }, ignoreInit = TRUE)
 
   observe({
@@ -1914,7 +1929,7 @@ server <- function(input, output, session) {
     start <- max(f$start, FECHA_DESDE_DASHBOARD)
     pg <- max(1L, as.integer(page_noticias()))
     dir <- if (orden_fecha() == "ASC") "ASC" else "DESC"
-    busq <- trimws(if (is.null(input$busqueda_titulo)) "" else input$busqueda_titulo)
+    busq <- trimws(if (is.null(busqueda_titulo_debounced())) "" else busqueda_titulo_debounced())
     medio <- if (is.null(input$filtro_medio_noticias) || input$filtro_medio_noticias == "todos") NULL else input$filtro_medio_noticias
 
     ids_sem <- ids_semanticos_tabla()
@@ -2173,7 +2188,7 @@ server <- function(input, output, session) {
     if (nchar(busq) == 0) return(NULL)
     f <- fechas()
     cfg <- tabla_config()
-    patron <- paste0(gsub("\\\\", "\\\\\\\\", gsub("_", "\\\\_", gsub("%", "\\\\%", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
+    patron <- paste0(gsub("_", "\\\\_", gsub("%", "\\\\%", gsub("\\\\", "\\\\\\\\", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -2468,7 +2483,7 @@ server <- function(input, output, session) {
     if (nchar(busq) == 0) return(NULL)
     f <- fechas()
     cfg <- tabla_config()
-    patron <- paste0(gsub("\\\\", "\\\\\\\\", gsub("_", "\\\\_", gsub("%", "\\\\%", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
+    patron <- paste0(gsub("_", "\\\\_", gsub("%", "\\\\%", gsub("\\\\", "\\\\\\\\", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
