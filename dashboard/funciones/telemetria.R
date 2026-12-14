@@ -13,12 +13,12 @@ TELEMETRIA_MAX_SESION_TOTAL <- 500L   # eventos por sesión en total
 TELEMETRIA_MAX_PROCESO_MINUTO <- 600L # eventos de todas las sesiones en 60 segundos
 
 # Texto que se guarda para un valor de input: una sola cadena, recortada.
-# NULL o vacío se guarda como NA; varios valores se unen con ", ".
+# NULL, vacío o NA se guarda como NA; varios valores se unen con ", ".
 telemetria_valor <- function(valor, max_caracteres = TELEMETRIA_MAX_VALOR) {
-  if (is.null(valor) || length(valor) == 0L) return(NA_character_)
-  texto <- paste(as.character(unlist(valor, use.names = FALSE)), collapse = ", ")
-  if (is.na(texto)) return(NA_character_)
-  substr(enc2utf8(texto), 1L, max_caracteres)
+  valores <- as.character(unlist(valor, use.names = FALSE))
+  valores <- valores[!is.na(valores)]
+  if (length(valores) == 0L) return(NA_character_)
+  substr(enc2utf8(paste(valores, collapse = ", ")), 1L, max_caracteres)
 }
 
 # Devuelve una función sin argumentos que responde TRUE si todavía cabe un
