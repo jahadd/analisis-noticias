@@ -928,22 +928,93 @@ fluidPage(
         .irs-handle { width: 26px !important; height: 26px !important; top: 22px !important; }
         .irs-line, .irs-bar { height: 6px !important; }
       }
-      /* === RED DE PALABRAS: overlay de carga === */
-      .red-spinner-wrap { position: relative; }
-      .red-loading-overlay {
-        display: none;
-        position: absolute;
-        inset: 0;
-        background: rgba(255,255,255,0.88);
-        border-radius: 14px;
-        flex-direction: column;
+      /* === LOADER DE CARGA (puntos) ===
+         Aparece sobre cualquier salida (grafico, tabla, tarjeta, texto)
+         mientras Shiny la recalcula porque cambio una palabra, la fecha, la
+         seccion, el medio u otro filtro. El JS de mas abajo inserta el
+         marcado (section.dots-container con 5 div.dot) dentro de la salida
+         cuando Shiny le pone la clase 'recalculating' y la carga dura mas
+         de 200 ms, y lo quita cuando Shiny se la saca.
+         Las reglas .dots-container, .dot y @keyframes pulse son las de
+         Uiverse.io, tal cual: */
+      /* From Uiverse.io by adamgiebl */
+      .dots-container {
+        display: flex;
         align-items: center;
         justify-content: center;
-        gap: 18px;
-        z-index: 20;
+        height: 100%;
+        width: 100%;
+      }
+
+      .dot {
+        height: 20px;
+        width: 20px;
+        margin-right: 10px;
+        border-radius: 10px;
+        background-color: #b3d4fc;
+        animation: pulse 1.5s infinite ease-in-out;
+      }
+
+      .dot:last-child {
+        margin-right: 0;
+      }
+
+      .dot:nth-child(1) {
+        animation-delay: -0.3s;
+      }
+
+      .dot:nth-child(2) {
+        animation-delay: -0.1s;
+      }
+
+      .dot:nth-child(3) {
+        animation-delay: 0.1s;
+      }
+
+      @keyframes pulse {
+        0% {
+          transform: scale(0.8);
+          background-color: #b3d4fc;
+          box-shadow: 0 0 0 0 rgba(178, 212, 252, 0.7);
+        }
+
+        50% {
+          transform: scale(1.2);
+          background-color: #6793fb;
+          box-shadow: 0 0 0 10px rgba(178, 212, 252, 0);
+        }
+
+        100% {
+          transform: scale(0.8);
+          background-color: #b3d4fc;
+          box-shadow: 0 0 0 0 rgba(178, 212, 252, 0.7);
+        }
+      }
+
+      /* Capa que cubre la salida mientras carga. Shiny por defecto deja la
+         salida al 30% de opacidad; aqui se deja al 100% y es la capa blanca
+         la que atenua el contenido viejo, para que los puntos se vean con
+         su color real. min-height da espacio a los puntos en salidas
+         chicas o todavia vacias (primera carga). */
+      .shiny-bound-output.carga-visible {
+        position: relative;
+        min-height: 64px;
+        opacity: 1 !important;
+      }
+      .carga-overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 1002; /* sobre la barra de herramientas de Plotly (1001) */
+        background: rgba(255,255,255,0.75);
+        border-radius: inherit;
         pointer-events: none;
       }
-      .red-loading-overlay.visible { display: flex; }
+      /* En salidas altas (tabla de noticias, graficos de 700px) los puntos
+         quedan en la parte de arriba, a la vista, y no al medio. */
+      .carga-overlay > .dots-container { max-height: 320px; }
+      /* Si una salida que carga contiene otra que tambien carga (p. ej.
+         el bloque de Sentimiento con sus graficos), se ve un solo loader. */
+      .carga-visible .carga-visible > .carga-overlay { display: none; }
     ")),
     tags$script(HTML("
       (function() {
@@ -959,16 +1030,89 @@ fluidPage(
         }
       })();
 
-      $(document).on('shiny:outputinvalidated', function(e) {
-        if (e.target.id === 'red_coocurrencia_plotly') {
-          $('#red-loading-overlay').addClass('visible');
+      // === LOADER DE CARGA (puntos) ===
+      // Shiny marca con la clase 'recalculating' cada salida que esta
+      // calculando: al cargar la pagina, al cambiar un filtro (palabra,
+      // fecha, seccion, medio...) y al abrir una pestaña cuyas salidas
+      // estaban en pausa. Se observa esa clase (en vez de los eventos
+      // shiny:outputinvalidated / shiny:value) porque es lo que Shiny
+      // mantiene al dia en todos los casos, incluida la primera carga y las
+      // salidas que terminan sin valor nuevo (req(), error).
+      (function() {
+        var RETARDO_MS = 200; // cargas mas cortas no muestran el loader
+
+        // Mismo marcado que el loader de Uiverse.io (adamgiebl):
+        // section.dots-container con 5 div.dot, dentro de una capa.
+        function crearCapa() {
+          var capa = document.createElement('div');
+          capa.className = 'carga-overlay';
+          capa.setAttribute('aria-hidden', 'true');
+          var puntos = document.createElement('section');
+          puntos.className = 'dots-container';
+          for (var i = 0; i < 5; i++) {
+            var punto = document.createElement('div');
+            punto.className = 'dot';
+            puntos.appendChild(punto);
+          }
+          capa.appendChild(puntos);
+          return capa;
         }
-      });
-      $(document).on('shiny:value shiny:error shiny:recalculated', function(e) {
-        if (e.target.id === 'red_coocurrencia_plotly') {
-          $('#red-loading-overlay').removeClass('visible');
+
+        function mostrar(el) {
+          el.__cargaTimer = null;
+          if (!el.classList.contains('recalculating')) return;
+          if (!document.documentElement.contains(el)) return;
+          el.classList.add('carga-visible');
+          el.setAttribute('aria-busy', 'true');
+          var hijos = el.children;
+          for (var i = 0; i < hijos.length; i++) {
+            if (hijos[i].classList.contains('carga-overlay')) return;
+          }
+          el.appendChild(crearCapa());
         }
-      });
+
+        function ocultar(el) {
+          if (el.__cargaTimer) {
+            clearTimeout(el.__cargaTimer);
+            el.__cargaTimer = null;
+          }
+          if (!el.classList.contains('carga-visible')) return;
+          el.classList.remove('carga-visible');
+          el.removeAttribute('aria-busy');
+          var hijos = Array.prototype.slice.call(el.children);
+          hijos.forEach(function(h) {
+            if (h.classList.contains('carga-overlay')) el.removeChild(h);
+          });
+        }
+
+        function revisar(el) {
+          if (el.classList.contains('recalculating')) {
+            if (!el.__cargaTimer && !el.classList.contains('carga-visible')) {
+              el.__cargaTimer = setTimeout(function() { mostrar(el); }, RETARDO_MS);
+            }
+          } else {
+            ocultar(el);
+          }
+        }
+
+        function teniaRecalc(clases) {
+          return (' ' + (clases || '').replace(/\\s+/g, ' ') + ' ').indexOf(' recalculating ') !== -1;
+        }
+        new MutationObserver(function(cambios) {
+          for (var i = 0; i < cambios.length; i++) {
+            var el = cambios[i].target;
+            if (!el.classList) continue;
+            var antes = teniaRecalc(cambios[i].oldValue);
+            var ahora = el.classList.contains('recalculating');
+            if (antes !== ahora) revisar(el);
+          }
+        }).observe(document.documentElement, {
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class'],
+          attributeOldValue: true
+        });
+      })();
     "))
   ),
   div(style = "padding: 1rem 1rem 0;"),
@@ -1200,16 +1344,10 @@ fluidPage(
             ),
             tabPanel(
               i18n_tr("tab.red_palabras", lang), value = "red_palabras",
-              div(class = "chart-card red-spinner-wrap",
+              div(class = "chart-card",
                 h4(i18n_tr("media.tab.network.title", lang)),
                 tags$p(class = "small-metric", i18n_tr("media.tab.network.hint", lang)),
-                plotlyOutput("red_coocurrencia_plotly", width = "100%", height = "640px"),
-                div(id = "red-loading-overlay", class = "red-loading-overlay visible",
-                  div(class = "ia-modal-dots",
-                    tags$span(), tags$span(), tags$span()
-                  ),
-                  tags$p(class = "ia-modal-loading-msg", i18n_tr("media.tab.network.loading", lang))
-                )
+                plotlyOutput("red_coocurrencia_plotly", width = "100%", height = "640px")
               )
             ),
           )
