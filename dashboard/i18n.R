@@ -123,7 +123,6 @@ i18n_strings <- list(
     es = "Términos que aparecen en el mismo titular con frecuencia. Cuanto más grueso el nodo, más conexiones tiene.",
     en = "Terms that frequently appear in the same headline. The thicker the node, the more connections it has."
   ),
-  "media.tab.network.loading" = list(es = "Calculando red de palabras…", en = "Calculating word network…"),
   "media.chart.metric_label" = list(es = "Noticias con el término en el titular", en = "Headlines with the term in the title"),
   "media.chart.axis.outlet" = list(es = "Medio", en = "Outlet"),
   "media.chart.legend.concept" = list(es = "Concepto", en = "Concept"),
