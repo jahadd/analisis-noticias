@@ -1,0 +1,149 @@
+# Comprobaciones automáticas del repo: sintaxis de R, lintr, pruebas de las
+# funciones puras, carga del esquema (migraciones) y arranque del dashboard.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  comprobaciones:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: noticias_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: noticias_ci
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # --- Esquema: migraciones en una base vacía, dos veces (idempotentes) ---
+      - name: La migración 0001 es schema.sql
+        run: tail -n +3 migrations/0001_baseline.sql | cmp - schema.sql
+
+      - name: Aplicar migraciones (dos veces)
+        run: |
+          for vuelta in 1 2; do
+            for f in migrations/0*.sql; do
+              echo "== $f (vuelta $vuelta)"
+              psql -v ON_ERROR_STOP=1 -q -f "$f"
+            done
+          done
+
+      - name: El esquema tiene lo que el dashboard consulta
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/esquema_esperado.sql
+
+      - name: Usuarios de prueba con los roles del dashboard
+        run: |
+          psql -v ON_ERROR_STOP=1 -q <<'SQL'
+          CREATE ROLE ci_lectura LOGIN PASSWORD 'ci_lectura' IN ROLE noticias_lectura;
+          CREATE ROLE ci_telemetria LOGIN PASSWORD 'ci_telemetria' IN ROLE noticias_telemetria;
+          SQL
+
+      # --- R ---
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5"
+          use-public-rspm: true
+
+      # Mismos paquetes que instala Paginaweb/Dockerfile.shiny.lite, más los
+      # de las comprobaciones. No se restaura renv.lock: duckdb/ragnar son
+      # opcionales en el dashboard y compilarlos tarda mucho.
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: |
+            any::shiny
+            any::plotly
+            any::pool
+            any::DBI
+            any::RPostgres
+            any::ggplot2
+            any::dplyr
+            any::igraph
+            any::cachem
+            any::rlang
+            any::jsonlite
+            any::htmltools
+            any::htmlwidgets
+            any::lintr
+            any::testthat
+
+      - name: Todos los archivos .R se pueden leer (parse)
+        shell: Rscript {0}
+        run: |
+          archivos <- list.files(".", pattern = "\\.[Rr]$", recursive = TRUE)
+          archivos <- archivos[!startsWith(archivos, "dashboard/renv/")]
+          for (f in archivos) parse(f, encoding = "UTF-8", keep.source = FALSE)
+          cat(length(archivos), "archivos .R sin errores de sintaxis\n")
+
+      - name: lintr
+        shell: Rscript {0}
+        run: |
+          avisos <- lintr::lint_dir(".")
+          print(avisos)
+          if (length(avisos) > 0L) quit(status = 1L)
+
+      - name: Pruebas testthat
+        run: Rscript tests/testthat.R
+
+      # --- Dashboard contra la base de prueba, con los roles separados ---
+      - name: La función server del dashboard se ejecuta
+        working-directory: dashboard
+        env:
+          PGUSER_NOTICIAS_LECTURA: ci_lectura
+          PGPASSWORD_NOTICIAS_LECTURA: ci_lectura
+          PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
+          PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
+        shell: Rscript {0}
+        run: |
+          shiny::testServer(shiny::shinyAppDir("."), {
+            session$flushReact()
+          })
+          cat("server: ok\n")
+
+      - name: El dashboard arranca y responde HTTP 200
+        working-directory: dashboard
+        env:
+          PGUSER_NOTICIAS_LECTURA: ci_lectura
+          PGPASSWORD_NOTICIAS_LECTURA: ci_lectura
+          PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
+          PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
+        run: |
+          nohup Rscript -e "shiny::runApp('.', port = 3838, host = '127.0.0.1', launch.browser = FALSE)" \
+            > "$RUNNER_TEMP/shiny.log" 2>&1 &
+          codigo=000
+          for i in $(seq 1 60); do
+            codigo=$(curl -s -o "$RUNNER_TEMP/pagina.html" -w '%{http_code}' http://127.0.0.1:3838/ || true)
+            [ "$codigo" = "200" ] && break
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/shiny.log"
+          echo "HTTP $codigo"
+          test "$codigo" = "200"
+          grep -q "Monitor de Noticias Chile" "$RUNNER_TEMP/pagina.html"
