@@ -198,15 +198,12 @@ i18n_strings <- list(
   "sent.subtitle.showing_prefix" = list(es = "Mostrando:", en = "Showing:"),
   "sent.no_data" = list(es = "Sin datos de sentimiento para este período todavía.", en = "No sentiment data for this period yet."),
   "sent.evolution.unclassified" = list(es = "Sin titulares clasificados", en = "No classified headlines"),
-  "sent.words.label" = list(es = "Palabras", en = "Words"),
-  "sent.words.apply" = list(es = "Filtrar por estas palabras", en = "Filter by these words"),
+  "sent.words.label" = list(es = "Buscar palabras en titulares", en = "Search words in headlines"),
+  "sent.words.placeholder" = list(es = "Elige o escribe palabras…", en = "Choose or type words…"),
+  "sent.words.apply" = list(es = "Aplicar filtro de palabras", en = "Apply word filter"),
   "sent.words.hint" = list(
-    es = "Se cuentan solo los titulares que contienen alguna de estas palabras, también con o sin tilde y en sus variantes (por ejemplo, «Boric» para «Gabriel Boric»). Puedes cambiarlas en Tendencias o Medios.",
-    en = "Only headlines containing any of these words are counted, with or without accents and including their variants (for example, «Boric» for «Gabriel Boric»). You can change them in Trends or Media."
-  ),
-  "sent.words.none" = list(
-    es = "Elige palabras en Tendencias o Medios para ver el tono solo de los titulares que las contienen.",
-    en = "Choose words in Trends or Media to see the tone of only the headlines that contain them."
+    es = "Elige una sugerencia o escribe una palabra y presiona Enter. Se cuentan los titulares que contienen cualquiera de las elegidas, con o sin tilde y en sus variantes (por ejemplo, «Boric» para «Gabriel Boric»).",
+    en = "Choose a suggestion or type a word and press Enter. Headlines containing any selected word are counted, with or without accents and including variants (for example, «Boric» for «Gabriel Boric»)."
   ),
   "sent.words.by_outlet_note" = list(
     es = "Con el filtro de palabras, los medios con menos de 10 titulares no se muestran.",

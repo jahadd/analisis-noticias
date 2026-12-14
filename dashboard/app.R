@@ -554,14 +554,13 @@ fluidPage(
       .sent-medio .selectize-input.focus { border-color:#0d6efd; box-shadow:0 0 0 3px rgba(13,110,253,0.12); }
       .sent-legend.vals span { font-weight:600; color:#475569; font-size:1.32rem; }
       .sent-paginacion .btn-sm { font-size:1.28rem; border-radius:8px; }
-      /* sentimiento: palabras de la barra común que filtran el tab */
-      .sent-palabras { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:1.4rem; padding:10px 16px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; font-size:1.34rem; color:#475569; }
-      .sent-palabras .lbl { font-size:1.16rem; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:#94a3b8; }
-      .sent-palabras .chips { display:inline-flex; gap:6px; flex-wrap:wrap; }
-      .sent-palabra { display:inline-block; padding:3px 11px; border-radius:20px; background:#e0ecff; color:#1d4ed8; font-weight:600; }
-      .sent-palabras .checkbox { margin:0; }
-      .sent-palabras .hint { flex-basis:100%; margin:0; font-size:1.24rem; color:#94a3b8; }
-      .sent-palabras.vacio .hint { flex-basis:auto; }
+      /* sentimiento: búsqueda propia de palabras para filtrar titulares */
+      .sent-palabras { margin-bottom:1.4rem; padding:14px 16px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; color:#475569; }
+      .sent-palabras .form-group { margin-bottom:0.7rem; }
+      .sent-palabras .control-label { font-size:1.24rem; font-weight:700; color:#334155; }
+      .sent-palabras .selectize-control { max-width:780px; }
+      .sent-palabras .checkbox { margin:0 0 0.5rem; }
+      .sent-palabras .hint { margin:0; font-size:1.24rem; color:#64748b; }
       /* === HR SEPARATORS === */
       hr { border: none; border-top: 1px solid #e2e8f0; margin: 1.25rem 0; }
       /* === FORMS & INPUTS === */
@@ -1226,8 +1225,15 @@ fluidPage(
           i18n_tr("tab.sentimiento", lang), value = "sentimiento",
           # Aviso cuando el rango elegido excede la cobertura del análisis de sentimiento
           uiOutput("sent_aviso_rango"),
-          # Palabras de la barra común que filtran todo el tab (si se eligieron)
-          uiOutput("sent_palabras_ui"),
+          # Búsqueda propia; también recibe las palabras elegidas en Tendencias o Medios.
+          div(class = "sent-palabras",
+            selectizeInput("sent_terminos", i18n_tr("sent.words.label", lang),
+              choices = character(0), multiple = TRUE,
+              options = list(create = TRUE, plugins = list("remove_button"),
+                placeholder = i18n_tr("sent.words.placeholder", lang))),
+            checkboxInput("sent_usar_palabras", i18n_tr("sent.words.apply", lang), value = TRUE),
+            tags$p(class = "hint", i18n_tr("sent.words.hint", lang))
+          ),
           # FILA SUPERIOR — tono neto (card aparte, acento) + distribución con selector de medio
           div(class = "sent-toprow",
             uiOutput("sent_hero_net"),
@@ -3308,13 +3314,25 @@ server <- function(input, output, session) {
   # al cambiar de medio, resetear el filtro de tono
   observeEvent(medio_sel(), { tono_sel("todos") }, ignoreInit = TRUE)
 
-  # ---- Filtro por las palabras de la barra común ----
-  # Se filtra solo cuando la persona eligió palabras en Tendencias o Medios
-  # (seleccion_compartida() no es NULL): las 2 que Tendencias marca por
-  # defecto al cargar no cuentan como elección. Un titular entra si contiene
-  # CUALQUIERA de las palabras o sus variantes (ver terminos_alias.R).
-  sent_palabras <- reactive({
+  # ---- Filtro por las palabras elegidas en Sentimiento ----
+  # El selector permite escribir cualquier palabra y recibe además las
+  # elecciones explícitas de Tendencias o Medios. Las dos palabras iniciales
+  # de Tendencias no cuentan como elección.
+  observeEvent(top_30_df(), {
+    actual <- isolate(input$sent_terminos)
+    compartida <- isolate(seleccion_compartida())
+    top <- top_30_df()$termino
+    updateSelectizeInput(session, "sent_terminos", choices = unique(c(actual, compartida, top)))
+  })
+  observeEvent(seleccion_compartida(), {
     sel <- seleccion_compartida()
+    if (is.null(sel)) return()
+    top <- isolate(top_30_df()$termino)
+    updateSelectizeInput(session, "sent_terminos", choices = unique(c(sel, top)),
+                         selected = sel)
+  }, ignoreNULL = TRUE)
+  sent_palabras <- reactive({
+    sel <- input$sent_terminos
     if (is.null(sel)) character(0) else sel
   })
   sent_patron <- reactive({
@@ -3328,20 +3346,6 @@ server <- function(input, output, session) {
     params <- c(params, list(pat))
     list(cond = paste0(cond, sprintf(" AND n.titulo ~* $%d", length(params))), params = params)
   }
-  output$sent_palabras_ui <- renderUI({
-    sel <- sent_palabras()
-    if (length(sel) == 0L)
-      return(div(class = "sent-palabras vacio",
-        tags$span(class = "lbl", tr("sent.words.label")),
-        tags$span(class = "hint", tr("sent.words.none"))))
-    usar <- isolate(input$sent_usar_palabras)
-    if (is.null(usar)) usar <- TRUE
-    div(class = "sent-palabras",
-      tags$span(class = "lbl", tr("sent.words.label")),
-      tags$span(class = "chips", lapply(sel, function(w) tags$span(class = "sent-palabra", w))),
-      checkboxInput("sent_usar_palabras", tr("sent.words.apply"), value = usar),
-      tags$p(class = "hint", tr("sent.words.hint")))
-  })
   # subtítulo dinámico
   output$sent_subtitulo <- renderUI({
     m <- medio_sel()
