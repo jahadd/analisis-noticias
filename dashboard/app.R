@@ -1,6 +1,8 @@
 # Dashboard de noticias — etiquetas en titulares
 # Requiere: shiny, plotly, pool, DBI, RPostgres, ggplot2, dplyr
 # Variables: PGHOST, PGPORT, PGUSER_NOTICIAS/PGPASSWORD_NOTICIAS/PGDATABASE_NOTICIAS (o PGUSER/...)
+# Roles propios (recomendado): PGUSER_NOTICIAS_LECTURA/PGPASSWORD_NOTICIAS_LECTURA y
+# PGUSER_NOTICIAS_TELEMETRIA/PGPASSWORD_NOTICIAS_TELEMETRIA.
 # Lee .env en dashboard/ o en raíz del proyecto (Paginaweb). Datos desde 2018; tabla noticias usa columna fuente (medio).
 
 suppressPackageStartupMessages({
@@ -14,6 +16,10 @@ suppressPackageStartupMessages({
   if (requireNamespace("igraph", quietly = TRUE)) library(igraph)
   if (requireNamespace("httr2", quietly = TRUE)) library(httr2)
 })
+
+# No enviar al navegador el texto de errores internos (SQL, rutas, etc.):
+# Shiny muestra un mensaje genérico y el detalle queda en el log del servidor.
+options(shiny.sanitize.errors = TRUE)
 
 # ------------------------------------------------------------------------------
 # Cargar .env desde dashboard/ o raíz (Paginaweb) y configurar pool
@@ -41,6 +47,10 @@ for (env_file in env_candidates) {
       if (key == "PGUSER_NOTICIAS")      Sys.setenv(PGUSER_NOTICIAS      = val)
       if (key == "PGPASSWORD_NOTICIAS")  Sys.setenv(PGPASSWORD_NOTICIAS  = val)
       if (key == "PGDATABASE_NOTICIAS")  Sys.setenv(PGDATABASE_NOTICIAS  = val)
+      if (key %in% c("PGUSER_NOTICIAS_LECTURA", "PGPASSWORD_NOTICIAS_LECTURA",
+                     "PGUSER_NOTICIAS_TELEMETRIA", "PGPASSWORD_NOTICIAS_TELEMETRIA")) {
+        do.call(Sys.setenv, setNames(list(val), key))
+      }
       if (key == "PGUSER")               Sys.setenv(PGUSER               = val)
       if (key == "PGPASSWORD")           Sys.setenv(PGPASSWORD           = val)
       if (key == "PGDATABASE")           Sys.setenv(PGDATABASE           = val)
@@ -55,7 +65,29 @@ pg_user     <- Sys.getenv("PGUSER_NOTICIAS", Sys.getenv("PGUSER", "noticias"))
 pg_password <- Sys.getenv("PGPASSWORD_NOTICIAS", Sys.getenv("PGPASSWORD", ""))
 pg_db       <- Sys.getenv("PGDATABASE_NOTICIAS", Sys.getenv("PGDATABASE", "noticias_chile"))
 
+# Roles propios (Paginaweb, migrations/noticias/0004_vistas_y_roles_dashboard.sql):
+# noticias_lectura solo lee y noticias_telemetria solo inserta en
+# noticias_interacciones. Si no están configurados, se usa el usuario de arriba,
+# como antes, para que el dashboard no se caiga mientras se activan.
+pg_user_lectura         <- Sys.getenv("PGUSER_NOTICIAS_LECTURA", "")
+pg_password_lectura     <- Sys.getenv("PGPASSWORD_NOTICIAS_LECTURA", "")
+pg_user_telemetria      <- Sys.getenv("PGUSER_NOTICIAS_TELEMETRIA", "")
+pg_password_telemetria  <- Sys.getenv("PGPASSWORD_NOTICIAS_TELEMETRIA", "")
+if (nzchar(pg_user_lectura) && nzchar(pg_password_lectura)) {
+  pg_user <- pg_user_lectura
+  pg_password <- pg_password_lectura
+}
+if (!(nzchar(pg_user_telemetria) && nzchar(pg_password_telemetria))) {
+  pg_user_telemetria <- pg_user
+  pg_password_telemetria <- pg_password
+}
+
 ollama_base_url <- Sys.getenv("OLLAMA_HOST", "http://localhost:11434")
+
+# Límite por consulta (formato PostgreSQL: 30s, 1500ms, 2min). Se valida
+# porque se interpola en un SET (no admite parámetros).
+pg_statement_timeout <- Sys.getenv("PG_STATEMENT_TIMEOUT", "30s")
+if (!grepl("^[0-9]+(ms|s|min)?$", pg_statement_timeout)) pg_statement_timeout <- "30s"
 
 pool_global <- NULL
 
@@ -71,30 +103,42 @@ get_pool <- function() {
       dbname = pg_db,
       onCreate = function(con) {
         tryCatch(dbExecute(con, "SET work_mem = '64MB'"), error = function(e) NULL)
+        # Cortar consultas desbocadas (p. ej. regex sobre todos los titulares)
+        # para que no retengan conexiones del pool indefinidamente.
+        tryCatch(dbExecute(con, paste0("SET statement_timeout = '", pg_statement_timeout, "'")),
+                 error = function(e) message("Aviso: no se pudo fijar statement_timeout: ", e$message))
       }
     )
-    con_tmp <- poolCheckout(pool_global)
-    tryCatch({
-      dbExecute(con_tmp, "
-        CREATE OR REPLACE VIEW terminos_unificados_diarios AS
-          SELECT termino, fecha, frecuencia FROM titulos_terminos_diarios
-          UNION ALL
-          SELECT ngrama AS termino, fecha, n AS frecuencia FROM titulos_ngramas_diarios
-      ")
-      dbExecute(con_tmp, "
-        CREATE OR REPLACE VIEW terminos_unificados_por_medio AS
-          SELECT termino, fecha, fuente, frecuencia FROM titulos_terminos_por_medio
-          UNION ALL
-          SELECT ngrama AS termino, fecha, fuente, n AS frecuencia FROM titulos_ngramas_por_medio
-      ")
-    }, error = function(e) message("Aviso: no se pudieron crear las vistas unificadas: ", e$message))
-    poolReturn(con_tmp)
+    # Las vistas terminos_unificados_* las crea la migración 0004 de Paginaweb
+    # (migrations/noticias/); el dashboard ya no necesita permiso de CREATE.
   }
   pool_global
 }
 
+# Pool aparte y chico para la telemetría: con los roles separados, la conexión
+# de lectura no puede insertar y la de telemetría no puede leer.
+pool_telemetria_global <- NULL
+
+get_pool_telemetria <- function() {
+  if (is.null(pool_telemetria_global)) {
+    if (!nzchar(pg_password_telemetria)) stop("Definir PGPASSWORD para la telemetría del dashboard.")
+    pool_telemetria_global <<- dbPool(
+      RPostgres::Postgres(),
+      host = pg_host,
+      port = pg_port,
+      user = pg_user_telemetria,
+      password = pg_password_telemetria,
+      dbname = pg_db,
+      minSize = 0,
+      maxSize = 2
+    )
+  }
+  pool_telemetria_global
+}
+
 onStop(function() {
   if (!is.null(pool_global)) poolClose(pool_global)
+  if (!is.null(pool_telemetria_global)) poolClose(pool_telemetria_global)
 })
 
 source("i18n.R")
@@ -313,6 +357,9 @@ fluidPage(
         applyBabelLanguage(this.getAttribute('data-babel-lang'));
       });
       window.addEventListener('message', function(event) {
+        // Solo aceptar mensajes del mismo origen (el sitio padre sirve este
+        // dashboard bajo /shiny/ en su mismo dominio).
+        if (event.origin !== window.location.origin) return;
         if (event.data && event.data.type === 'babelos-language') {
           applyBabelLanguage(event.data.language);
         }
@@ -1420,7 +1467,7 @@ server <- function(input, output, session) {
   # escribir una fila por cada pixel arrastrado o cada tecla.
   log_interaccion <- function(tipo, valor) {
     tryCatch(
-      dbExecute(pool, "INSERT INTO noticias_interacciones (tipo, valor) VALUES ($1, $2)",
+      dbExecute(get_pool_telemetria(), "INSERT INTO noticias_interacciones (tipo, valor) VALUES ($1, $2)",
                 params = list(tipo, as.character(valor))),
       error = function(e) message("[interacciones] ", tipo, ": ", e$message)
     )
@@ -1429,6 +1476,8 @@ server <- function(input, output, session) {
   observeEvent(input$tabs, log_interaccion("cambio_pestana", input$tabs), ignoreInit = TRUE)
   observeEvent(input$tabs_medios, log_interaccion("cambio_subpestana_medios", input$tabs_medios), ignoreInit = TRUE)
 
+  # También lo usan las consultas de la tabla de noticias (regex ~* sobre
+  # titulares), para no lanzar una consulta por cada tecla.
   busqueda_titulo_debounced <- debounce(reactive(input$busqueda_titulo), millis = 1500)
   observeEvent(busqueda_titulo_debounced(), {
     v <- trimws(busqueda_titulo_debounced())
@@ -1855,7 +1904,7 @@ server <- function(input, output, session) {
   total_noticias_rango <- reactive({
     f <- fechas_noticias()
     start <- f$start
-    busq <- trimws(if (is.null(input$busqueda_titulo)) "" else input$busqueda_titulo)
+    busq <- trimws(if (is.null(busqueda_titulo_debounced())) "" else busqueda_titulo_debounced())
     medio <- if (is.null(input$filtro_medio_noticias) || input$filtro_medio_noticias == "todos") NULL else input$filtro_medio_noticias
 
     ids_sem <- ids_semanticos_tabla()
@@ -1887,7 +1936,7 @@ server <- function(input, output, session) {
 
   page_noticias <- reactiveVal(1L)
   observeEvent(fechas(), { page_noticias(1L) })
-  observeEvent(input$busqueda_titulo, { page_noticias(1L) }, ignoreInit = TRUE)
+  observeEvent(busqueda_titulo_debounced(), { page_noticias(1L) }, ignoreInit = TRUE)
   observeEvent(input$filtro_medio_noticias, { page_noticias(1L) }, ignoreInit = TRUE)
 
   observe({
@@ -1907,7 +1956,7 @@ server <- function(input, output, session) {
     start <- max(f$start, FECHA_DESDE_DASHBOARD)
     pg <- max(1L, as.integer(page_noticias()))
     dir <- if (orden_fecha() == "ASC") "ASC" else "DESC"
-    busq <- trimws(if (is.null(input$busqueda_titulo)) "" else input$busqueda_titulo)
+    busq <- trimws(if (is.null(busqueda_titulo_debounced())) "" else busqueda_titulo_debounced())
     medio <- if (is.null(input$filtro_medio_noticias) || input$filtro_medio_noticias == "todos") NULL else input$filtro_medio_noticias
 
     ids_sem <- ids_semanticos_tabla()
@@ -2166,7 +2215,7 @@ server <- function(input, output, session) {
     if (nchar(busq) == 0) return(NULL)
     f <- fechas()
     cfg <- tabla_config()
-    patron <- paste0(gsub("\\\\", "\\\\\\\\", gsub("_", "\\\\_", gsub("%", "\\\\%", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
+    patron <- paste0(gsub("_", "\\\\_", gsub("%", "\\\\%", gsub("\\\\", "\\\\\\\\", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -2461,7 +2510,7 @@ server <- function(input, output, session) {
     if (nchar(busq) == 0) return(NULL)
     f <- fechas()
     cfg <- tabla_config()
-    patron <- paste0(gsub("\\\\", "\\\\\\\\", gsub("_", "\\\\_", gsub("%", "\\\\%", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
+    patron <- paste0(gsub("_", "\\\\_", gsub("%", "\\\\%", gsub("\\\\", "\\\\\\\\", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -2496,8 +2545,10 @@ server <- function(input, output, session) {
     if (is.null(res) || nrow(res) == 0)
       return(tags$p(class = "frecuencia-termino-msg", paste0(tr("trends.term_search.no_match"), " \"", busq, "\".")))
     items <- lapply(seq_len(nrow(res)), function(i) {
-      term_esc <- gsub("\\\\", "\\\\\\\\", gsub("'", "\\\\'", res$termino[i], fixed = TRUE), fixed = TRUE)
-      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_evol', '%s', {priority: 'event'})", term_esc)
+      # Literal JS seguro (comillas, barras, saltos de línea) vía JSON; el
+      # atributo onclick lo escapa luego htmltools para HTML.
+      term_js <- as.character(jsonlite::toJSON(res$termino[i], auto_unbox = TRUE))
+      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_evol', %s, {priority: 'event'})", term_js)
       nombre_node <- local({
         t <- res$termino[i]
         variantes_lema <- LEMAS_INVERSO[[t]]
@@ -2770,10 +2821,19 @@ server <- function(input, output, session) {
 
   output$tabla_noticias <- renderTable({
     t <- tabla_noticias()
-    if (nrow(t) == 0) return(setNames(data.frame(tr("trends.table.no_news_page")), " "))
-    t$url <- paste0('<a href="', t$url, '" target="_blank" rel="noopener">', tr("trends.table.col.link"), '</a>')
-    t$titulo <- substr(t$titulo, 1, 70)
-    t$fecha <- as.character(t$fecha)
+    if (nrow(t) == 0) return(setNames(data.frame(htmltools::htmlEscape(tr("trends.table.no_news_page"))), " "))
+    # sanitize.text.function es la identidad (para poder mostrar el enlace),
+    # así que TODO texto que viene de la BD (titulares/URLs scrapeados) se
+    # escapa aquí. El enlace solo se arma si la URL es http(s).
+    esc <- function(x) { x <- as.character(x); ifelse(is.na(x), "", htmltools::htmlEscape(x)) }
+    texto_enlace <- tr("trends.table.col.link")
+    t$url <- vapply(as.character(t$url), function(u) {
+      if (is.na(u) || !grepl("^https?://", u, ignore.case = TRUE)) return("")
+      as.character(tags$a(href = u, target = "_blank", rel = "noopener noreferrer", texto_enlace))
+    }, character(1L), USE.NAMES = FALSE)
+    t$titulo <- esc(substr(t$titulo, 1, 70))
+    t$fecha <- esc(t$fecha)
+    t$medio <- esc(t$medio)
     names(t)[names(t) == "titulo"] <- tr("trends.table.col.title")
     names(t)[names(t) == "fecha"] <- tr("trends.table.col.date")
     names(t)[names(t) == "medio"] <- tr("trends.table.col.media")
@@ -2820,8 +2880,10 @@ server <- function(input, output, session) {
     if (is.null(res) || nrow(res) == 0)
       return(tags$p(class = "frecuencia-termino-msg", paste0(tr("trends.term_search.no_match"), " \"", busq, "\".")))
     items <- lapply(seq_len(nrow(res)), function(i) {
-      term_esc <- gsub("\\\\", "\\\\\\\\", gsub("'", "\\\\'", res$termino[i], fixed = TRUE), fixed = TRUE)
-      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_medios', '%s', {priority: 'event'})", term_esc)
+      # Literal JS seguro (comillas, barras, saltos de línea) vía JSON; el
+      # atributo onclick lo escapa luego htmltools para HTML.
+      term_js <- as.character(jsonlite::toJSON(res$termino[i], auto_unbox = TRUE))
+      onclick_js <- sprintf("Shiny.setInputValue('termo_añadir_medios', %s, {priority: 'event'})", term_js)
       nombre_node <- local({
         t <- res$termino[i]
         variantes_lema <- LEMAS_INVERSO[[t]]
@@ -3878,7 +3940,7 @@ server <- function(input, output, session) {
       params = list(start, end)), error = function(e) NULL)
     if (is.null(m) || is.na(m$total) || m$total == 0L) return(NULL)
     cob <- round(100 * m$clasif / m$total)
-    modelo <- if (is.na(m$modelo)) "—" else m$modelo
+    modelo <- if (is.na(m$modelo)) "—" else htmltools::htmlEscape(m$modelo)
     conf <- if (is.na(m$conf)) "s/d" else paste0(m$conf, "%")
     div(class = "sent-meta", HTML(sprintf(
       tr("sent.meta.coverage"),
