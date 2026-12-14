@@ -39,6 +39,9 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: postgres
       PGDATABASE: noticias_ci
+      # dashboard/.Rprofile activa renv, que buscaría su propia biblioteca vacía;
+      # en CI los paquetes vienen de setup-r-dependencies.
+      RENV_CONFIG_AUTOLOADER_ENABLED: "false"
 
     steps:
       - uses: actions/checkout@v4
