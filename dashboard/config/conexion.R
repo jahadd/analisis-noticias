@@ -1,0 +1,119 @@
+# ------------------------------------------------------------------------------
+# Cargar .env desde dashboard/ o raíz (Paginaweb) y configurar pool
+# ------------------------------------------------------------------------------
+FECHA_DESDE_DASHBOARD <- as.Date("2018-01-01")  # alineado a run_analisis_titulos.R
+
+env_candidates <- c(
+  file.path(getwd(), ".env"),
+  file.path(getwd(), "..", ".env"),
+  file.path(getwd(), "..", "..", ".env")
+)
+for (env_file in env_candidates) {
+  if (file.exists(env_file)) {
+    env_lines <- readLines(env_file, warn = FALSE)
+    for (line in env_lines) {
+      line <- trimws(line)
+      if (!nzchar(line) || startsWith(line, "#")) next
+      eq_pos <- regexpr("=", line, fixed = TRUE)
+      if (eq_pos < 2L) next
+      key <- substr(line, 1L, eq_pos - 1L)
+      val <- substr(line, eq_pos + 1L, nchar(line))
+      val <- gsub('^["\']|["\']$', "", val)
+      if (key == "PGHOST")               Sys.setenv(PGHOST               = val)
+      if (key == "PGPORT")               Sys.setenv(PGPORT               = val)
+      if (key == "PGUSER_NOTICIAS")      Sys.setenv(PGUSER_NOTICIAS      = val)
+      if (key == "PGPASSWORD_NOTICIAS")  Sys.setenv(PGPASSWORD_NOTICIAS  = val)
+      if (key == "PGDATABASE_NOTICIAS")  Sys.setenv(PGDATABASE_NOTICIAS  = val)
+      if (key %in% c("PGUSER_NOTICIAS_LECTURA", "PGPASSWORD_NOTICIAS_LECTURA",
+                     "PGUSER_NOTICIAS_TELEMETRIA", "PGPASSWORD_NOTICIAS_TELEMETRIA")) {
+        do.call(Sys.setenv, setNames(list(val), key))
+      }
+      if (key == "PGUSER")               Sys.setenv(PGUSER               = val)
+      if (key == "PGPASSWORD")           Sys.setenv(PGPASSWORD           = val)
+      if (key == "PGDATABASE")           Sys.setenv(PGDATABASE           = val)
+    }
+    break
+  }
+}
+
+pg_host     <- Sys.getenv("PGHOST", "localhost")
+pg_port     <- as.integer(Sys.getenv("PGPORT", "5432"))
+pg_user     <- Sys.getenv("PGUSER_NOTICIAS", Sys.getenv("PGUSER", "noticias"))
+pg_password <- Sys.getenv("PGPASSWORD_NOTICIAS", Sys.getenv("PGPASSWORD", ""))
+pg_db       <- Sys.getenv("PGDATABASE_NOTICIAS", Sys.getenv("PGDATABASE", "noticias_chile"))
+
+# Roles propios (Paginaweb, migrations/noticias/0004_vistas_y_roles_dashboard.sql):
+# noticias_lectura solo lee y noticias_telemetria solo inserta en
+# noticias_interacciones. Si no están configurados, se usa el usuario de arriba,
+# como antes, para que el dashboard no se caiga mientras se activan.
+pg_user_lectura         <- Sys.getenv("PGUSER_NOTICIAS_LECTURA", "")
+pg_password_lectura     <- Sys.getenv("PGPASSWORD_NOTICIAS_LECTURA", "")
+pg_user_telemetria      <- Sys.getenv("PGUSER_NOTICIAS_TELEMETRIA", "")
+pg_password_telemetria  <- Sys.getenv("PGPASSWORD_NOTICIAS_TELEMETRIA", "")
+if (nzchar(pg_user_lectura) && nzchar(pg_password_lectura)) {
+  pg_user <- pg_user_lectura
+  pg_password <- pg_password_lectura
+}
+if (!(nzchar(pg_user_telemetria) && nzchar(pg_password_telemetria))) {
+  pg_user_telemetria <- pg_user
+  pg_password_telemetria <- pg_password
+}
+
+ollama_base_url <- Sys.getenv("OLLAMA_HOST", "http://localhost:11434")
+
+# Límite por consulta (formato PostgreSQL: 30s, 1500ms, 2min). Se valida
+# porque se interpola en un SET (no admite parámetros).
+pg_statement_timeout <- Sys.getenv("PG_STATEMENT_TIMEOUT", "30s")
+if (!grepl("^[0-9]+(ms|s|min)?$", pg_statement_timeout)) pg_statement_timeout <- "30s"
+
+pool_global <- NULL
+
+get_pool <- function() {
+  if (is.null(pool_global)) {
+    if (!nzchar(pg_password)) stop("Definir PGPASSWORD para el dashboard.")
+    pool_global <<- dbPool(
+      RPostgres::Postgres(),
+      host = pg_host,
+      port = pg_port,
+      user = pg_user,
+      password = pg_password,
+      dbname = pg_db,
+      onCreate = function(con) {
+        tryCatch(dbExecute(con, "SET work_mem = '64MB'"), error = function(e) NULL)
+        # Cortar consultas desbocadas (p. ej. regex sobre todos los titulares)
+        # para que no retengan conexiones del pool indefinidamente.
+        tryCatch(dbExecute(con, paste0("SET statement_timeout = '", pg_statement_timeout, "'")),
+                 error = function(e) message("Aviso: no se pudo fijar statement_timeout: ", e$message))
+      }
+    )
+    # Las vistas terminos_unificados_* las crea la migración 0004 de Paginaweb
+    # (migrations/noticias/); el dashboard ya no necesita permiso de CREATE.
+  }
+  pool_global
+}
+
+# Pool aparte y chico para la telemetría: con los roles separados, la conexión
+# de lectura no puede insertar y la de telemetría no puede leer.
+pool_telemetria_global <- NULL
+
+get_pool_telemetria <- function() {
+  if (is.null(pool_telemetria_global)) {
+    if (!nzchar(pg_password_telemetria)) stop("Definir PGPASSWORD para la telemetría del dashboard.")
+    pool_telemetria_global <<- dbPool(
+      RPostgres::Postgres(),
+      host = pg_host,
+      port = pg_port,
+      user = pg_user_telemetria,
+      password = pg_password_telemetria,
+      dbname = pg_db,
+      minSize = 0,
+      maxSize = 2
+    )
+  }
+  pool_telemetria_global
+}
+
+onStop(function() {
+  if (!is.null(pool_global)) poolClose(pool_global)
+  if (!is.null(pool_telemetria_global)) poolClose(pool_telemetria_global)
+})
