@@ -1,6 +1,8 @@
 # Dashboard de noticias — etiquetas en titulares
 # Requiere: shiny, plotly, pool, DBI, RPostgres, ggplot2, dplyr
 # Variables: PGHOST, PGPORT, PGUSER_NOTICIAS/PGPASSWORD_NOTICIAS/PGDATABASE_NOTICIAS (o PGUSER/...)
+# Roles propios (recomendado): PGUSER_NOTICIAS_LECTURA/PGPASSWORD_NOTICIAS_LECTURA y
+# PGUSER_NOTICIAS_TELEMETRIA/PGPASSWORD_NOTICIAS_TELEMETRIA.
 # Lee .env en dashboard/ o en raíz del proyecto (Paginaweb). Datos desde 2018; tabla noticias usa columna fuente (medio).
 
 suppressPackageStartupMessages({
@@ -45,6 +47,10 @@ for (env_file in env_candidates) {
       if (key == "PGUSER_NOTICIAS")      Sys.setenv(PGUSER_NOTICIAS      = val)
       if (key == "PGPASSWORD_NOTICIAS")  Sys.setenv(PGPASSWORD_NOTICIAS  = val)
       if (key == "PGDATABASE_NOTICIAS")  Sys.setenv(PGDATABASE_NOTICIAS  = val)
+      if (key %in% c("PGUSER_NOTICIAS_LECTURA", "PGPASSWORD_NOTICIAS_LECTURA",
+                     "PGUSER_NOTICIAS_TELEMETRIA", "PGPASSWORD_NOTICIAS_TELEMETRIA")) {
+        do.call(Sys.setenv, setNames(list(val), key))
+      }
       if (key == "PGUSER")               Sys.setenv(PGUSER               = val)
       if (key == "PGPASSWORD")           Sys.setenv(PGPASSWORD           = val)
       if (key == "PGDATABASE")           Sys.setenv(PGDATABASE           = val)
@@ -58,6 +64,23 @@ pg_port     <- as.integer(Sys.getenv("PGPORT", "5432"))
 pg_user     <- Sys.getenv("PGUSER_NOTICIAS", Sys.getenv("PGUSER", "noticias"))
 pg_password <- Sys.getenv("PGPASSWORD_NOTICIAS", Sys.getenv("PGPASSWORD", ""))
 pg_db       <- Sys.getenv("PGDATABASE_NOTICIAS", Sys.getenv("PGDATABASE", "noticias_chile"))
+
+# Roles propios (Paginaweb, migrations/noticias/0004_vistas_y_roles_dashboard.sql):
+# noticias_lectura solo lee y noticias_telemetria solo inserta en
+# noticias_interacciones. Si no están configurados, se usa el usuario de arriba,
+# como antes, para que el dashboard no se caiga mientras se activan.
+pg_user_lectura         <- Sys.getenv("PGUSER_NOTICIAS_LECTURA", "")
+pg_password_lectura     <- Sys.getenv("PGPASSWORD_NOTICIAS_LECTURA", "")
+pg_user_telemetria      <- Sys.getenv("PGUSER_NOTICIAS_TELEMETRIA", "")
+pg_password_telemetria  <- Sys.getenv("PGPASSWORD_NOTICIAS_TELEMETRIA", "")
+if (nzchar(pg_user_lectura) && nzchar(pg_password_lectura)) {
+  pg_user <- pg_user_lectura
+  pg_password <- pg_password_lectura
+}
+if (!(nzchar(pg_user_telemetria) && nzchar(pg_password_telemetria))) {
+  pg_user_telemetria <- pg_user
+  pg_password_telemetria <- pg_password
+}
 
 ollama_base_url <- Sys.getenv("OLLAMA_HOST", "http://localhost:11434")
 
@@ -86,32 +109,36 @@ get_pool <- function() {
                  error = function(e) message("Aviso: no se pudo fijar statement_timeout: ", e$message))
       }
     )
-    # TODO(dueño): mover estas vistas a una migración y conectar el dashboard
-    # con un rol de solo lectura (hoy el rol del dashboard necesita permiso de
-    # CREATE para esto). Mientras tanto, un fallo aquí no debe tumbar la app.
-    con_tmp <- NULL
-    tryCatch({
-      con_tmp <- poolCheckout(pool_global)
-      dbExecute(con_tmp, "
-        CREATE OR REPLACE VIEW terminos_unificados_diarios AS
-          SELECT termino, fecha, frecuencia FROM titulos_terminos_diarios
-          UNION ALL
-          SELECT ngrama AS termino, fecha, n AS frecuencia FROM titulos_ngramas_diarios
-      ")
-      dbExecute(con_tmp, "
-        CREATE OR REPLACE VIEW terminos_unificados_por_medio AS
-          SELECT termino, fecha, fuente, frecuencia FROM titulos_terminos_por_medio
-          UNION ALL
-          SELECT ngrama AS termino, fecha, fuente, n AS frecuencia FROM titulos_ngramas_por_medio
-      ")
-    }, error = function(e) message("Aviso: no se pudieron crear las vistas unificadas: ", e$message),
-    finally = if (!is.null(con_tmp)) poolReturn(con_tmp))
+    # Las vistas terminos_unificados_* las crea la migración 0004 de Paginaweb
+    # (migrations/noticias/); el dashboard ya no necesita permiso de CREATE.
   }
   pool_global
 }
 
+# Pool aparte y chico para la telemetría: con los roles separados, la conexión
+# de lectura no puede insertar y la de telemetría no puede leer.
+pool_telemetria_global <- NULL
+
+get_pool_telemetria <- function() {
+  if (is.null(pool_telemetria_global)) {
+    if (!nzchar(pg_password_telemetria)) stop("Definir PGPASSWORD para la telemetría del dashboard.")
+    pool_telemetria_global <<- dbPool(
+      RPostgres::Postgres(),
+      host = pg_host,
+      port = pg_port,
+      user = pg_user_telemetria,
+      password = pg_password_telemetria,
+      dbname = pg_db,
+      minSize = 0,
+      maxSize = 2
+    )
+  }
+  pool_telemetria_global
+}
+
 onStop(function() {
   if (!is.null(pool_global)) poolClose(pool_global)
+  if (!is.null(pool_telemetria_global)) poolClose(pool_telemetria_global)
 })
 
 source("i18n.R")
@@ -1440,7 +1467,7 @@ server <- function(input, output, session) {
   # escribir una fila por cada pixel arrastrado o cada tecla.
   log_interaccion <- function(tipo, valor) {
     tryCatch(
-      dbExecute(pool, "INSERT INTO noticias_interacciones (tipo, valor) VALUES ($1, $2)",
+      dbExecute(get_pool_telemetria(), "INSERT INTO noticias_interacciones (tipo, valor) VALUES ($1, $2)",
                 params = list(tipo, as.character(valor))),
       error = function(e) message("[interacciones] ", tipo, ": ", e$message)
     )
