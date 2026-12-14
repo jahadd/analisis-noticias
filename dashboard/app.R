@@ -554,13 +554,6 @@ fluidPage(
       .sent-medio .selectize-input.focus { border-color:#0d6efd; box-shadow:0 0 0 3px rgba(13,110,253,0.12); }
       .sent-legend.vals span { font-weight:600; color:#475569; font-size:1.32rem; }
       .sent-paginacion .btn-sm { font-size:1.28rem; border-radius:8px; }
-      /* sentimiento: búsqueda propia de palabras para filtrar titulares */
-      .sent-palabras { margin-bottom:1.4rem; padding:14px 16px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; color:#475569; }
-      .sent-palabras .form-group { margin-bottom:0.7rem; }
-      .sent-palabras .control-label { font-size:1.24rem; font-weight:700; color:#334155; }
-      .sent-palabras .selectize-control { max-width:780px; }
-      .sent-palabras .checkbox { margin:0 0 0.5rem; }
-      .sent-palabras .hint { margin:0; font-size:1.24rem; color:#64748b; }
       /* === HR SEPARATORS === */
       hr { border: none; border-top: 1px solid #e2e8f0; margin: 1.25rem 0; }
       /* === FORMS & INPUTS === */
@@ -1036,7 +1029,7 @@ fluidPage(
           )
         ),
         conditionalPanel(
-          condition = "input.tabs === 'tendencias'",
+          condition = "input.tabs === 'tendencias' || input.tabs === 'sentimiento'",
         div(class = "sidebar-seccion sidebar-terminos",
           uiOutput("selector_terminos_evol"),
           div(class = "busqueda-termino",
@@ -1225,15 +1218,6 @@ fluidPage(
           i18n_tr("tab.sentimiento", lang), value = "sentimiento",
           # Aviso cuando el rango elegido excede la cobertura del análisis de sentimiento
           uiOutput("sent_aviso_rango"),
-          # Búsqueda propia; también recibe las palabras elegidas en Tendencias o Medios.
-          div(class = "sent-palabras",
-            selectizeInput("sent_terminos", i18n_tr("sent.words.label", lang),
-              choices = character(0), multiple = TRUE,
-              options = list(create = TRUE, plugins = list("remove_button"),
-                placeholder = i18n_tr("sent.words.placeholder", lang))),
-            checkboxInput("sent_usar_palabras", i18n_tr("sent.words.apply", lang), value = TRUE),
-            tags$p(class = "hint", i18n_tr("sent.words.hint", lang))
-          ),
           # FILA SUPERIOR — tono neto (card aparte, acento) + distribución con selector de medio
           div(class = "sent-toprow",
             uiOutput("sent_hero_net"),
@@ -2308,6 +2292,8 @@ server <- function(input, output, session) {
     compartida <- isolate(seleccion_compartida())
     selected <- if (!is.null(compartida)) {
       intersect(compartida, disponibles)
+    } else if (identical(input$tabs, "sentimiento")) {
+      character(0)
     } else if (!is.null(current_input) && length(current_input) > 0) {
       intersect(current_input, disponibles)
     } else {
@@ -2795,7 +2781,6 @@ server <- function(input, output, session) {
     )
     p %>% descargable(tr("media.tab.concepts.chart1.title"), volumen()$total)
   })
-  outputOptions(output, "grafico_conceptos_por_medio", suspendWhenHidden = FALSE)
 
   # ---- Diagnóstico de captura por medio (para colorear el gráfico de volumen) ----
   # Problemas conocidos que no se pueden inferir de los datos (curado a mano).
@@ -3261,6 +3246,15 @@ server <- function(input, output, session) {
   sentimiento_por_fuente <- reactive({
     f <- fechas()
     start <- sent_inicio(f$start)
+    if (!is.null(sent_patron())) {
+      d <- sent_datos_rango(start, f$end)
+      if (nrow(d) == 0L)
+        return(data.frame(medio = character(), sentimiento = character(), n = integer()))
+      out <- aggregate(rep(1L, nrow(d)),
+        by = list(medio = d$fuente, sentimiento = d$sentimiento), FUN = sum)
+      names(out)[3L] <- "n"
+      return(out[order(out$medio, out$sentimiento), , drop = FALSE])
+    }
     fp <- sent_con_palabras("", list(start, f$end))
     q <- paste0("
       SELECT n.fuente AS medio, ns.sentimiento, COUNT(*) AS n
@@ -3314,29 +3308,13 @@ server <- function(input, output, session) {
   # al cambiar de medio, resetear el filtro de tono
   observeEvent(medio_sel(), { tono_sel("todos") }, ignoreInit = TRUE)
 
-  # ---- Filtro por las palabras elegidas en Sentimiento ----
-  # El selector permite escribir cualquier palabra y recibe además las
-  # elecciones explícitas de Tendencias o Medios. Las dos palabras iniciales
-  # de Tendencias no cuentan como elección.
-  observeEvent(top_30_df(), {
-    actual <- isolate(input$sent_terminos)
-    compartida <- isolate(seleccion_compartida())
-    top <- top_30_df()$termino
-    updateSelectizeInput(session, "sent_terminos", choices = unique(c(actual, compartida, top)))
-  })
-  observeEvent(seleccion_compartida(), {
-    sel <- seleccion_compartida()
-    if (is.null(sel)) return()
-    top <- isolate(top_30_df()$termino)
-    updateSelectizeInput(session, "sent_terminos", choices = unique(c(sel, top)),
-                         selected = sel)
-  }, ignoreNULL = TRUE)
+  # Sentimiento usa la misma selección explícita de Tendencias y Medios.
+  # Las dos palabras marcadas por defecto en Tendencias no activan el filtro.
   sent_palabras <- reactive({
-    sel <- input$sent_terminos
+    sel <- seleccion_compartida()
     if (is.null(sel)) character(0) else sel
   })
   sent_patron <- reactive({
-    if (isFALSE(input$sent_usar_palabras)) return(NULL)
     patron_titulares(sent_palabras())
   })
   # Agrega "AND n.titulo ~* $k" a la condición SQL de una consulta del tab.
@@ -3345,6 +3323,34 @@ server <- function(input, output, session) {
     if (is.null(pat)) return(list(cond = cond, params = params))
     params <- c(params, list(pat))
     list(cond = paste0(cond, sprintf(" AND n.titulo ~* $%d", length(params))), params = params)
+  }
+  # Una sola búsqueda por selección y rango. Todas las tarjetas, gráficos y
+  # la tabla usan estas mismas filas, en vez de repetir el regex en PostgreSQL.
+  sent_datos_palabras <- reactive({
+    pat <- sent_patron()
+    if (is.null(pat)) return(NULL)
+    f <- fechas()
+    start <- sent_inicio(f$start)
+    len <- as.integer(f$end - start) + 1L
+    tryCatch(dbGetQuery(pool, "
+      SELECT n.fecha, n.fuente, n.titulo, ns.sentimiento, ns.confianza, ns.procesado_en
+      FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id
+      WHERE n.fecha BETWEEN $1 AND $2 AND n.titulo ~* $3",
+      params = list(start - len, f$end, pat)),
+      error = function(e) {
+        message("[sentimiento] Filtro de palabras: ", e$message)
+        data.frame(fecha = as.Date(character()), fuente = character(), titulo = character(),
+                   sentimiento = character(), confianza = numeric(),
+                   procesado_en = as.POSIXct(character()))
+      })
+  })
+  sent_datos_rango <- function(start, end, medio = "todos", tono = "todos") {
+    d <- sent_datos_palabras()
+    if (is.null(d)) return(NULL)
+    keep <- d$fecha >= start & d$fecha <= end
+    if (medio != "todos") keep <- keep & d$fuente == medio
+    if (tono != "todos") keep <- keep & d$sentimiento == tono
+    d[keep, , drop = FALSE]
   }
   # subtítulo dinámico
   output$sent_subtitulo <- renderUI({
@@ -3404,6 +3410,12 @@ server <- function(input, output, session) {
 
   # ---- Reactivo: distribución del período (+ período anterior para tendencia) ----
   sent_counts_rango <- function(start, end, medio = "todos") {
+    if (!is.null(sent_patron())) {
+      d <- sent_datos_rango(start, end, medio)
+      return(setNames(as.integer(table(factor(d$sentimiento,
+        levels = c("positivo", "neutral", "negativo")))),
+        c("positivo", "neutral", "negativo")))
+    }
     cond <- ""; params <- list(start, end)
     if (medio != "todos") { params <- c(params, list(medio)); cond <- " AND n.fuente = $3" }
     fp <- sent_con_palabras(cond, params); cond <- fp$cond; params <- fp$params
@@ -3494,6 +3506,18 @@ server <- function(input, output, session) {
     f <- list(start = start, end = end,
               anos = as.numeric(difftime(end, start, units = "days")) / 365.25,
               por_ano = as.numeric(difftime(end, start, units = "days")) / 365.25 > 2)
+    if (!is.null(sent_patron())) {
+      d <- sent_datos_rango(start, end, m)
+      if (nrow(d) == 0L) return(data.frame())
+      periodo <- switch(gran_tiempo(f),
+        day = d$fecha,
+        month = as.Date(format(d$fecha, "%Y-%m-01")),
+        year = as.Date(format(d$fecha, "%Y-01-01")))
+      out <- aggregate(rep(1L, nrow(d)),
+        by = list(periodo = periodo, sentimiento = d$sentimiento), FUN = sum)
+      names(out)[3L] <- "n"
+      return(out[order(out$periodo, out$sentimiento), , drop = FALSE])
+    }
     cond <- ""; params <- list(start, end)
     if (m != "todos") { params <- c(params, list(m)); cond <- " AND n.fuente = $3" }
     fp <- sent_con_palabras(cond, params); cond <- fp$cond; params <- fp$params
@@ -3636,14 +3660,29 @@ server <- function(input, output, session) {
     list(conds = fp$cond, params = fp$params)
   })
   observeEvent(list(tono_sel(), medio_sel(), fechas(), sent_patron()), { sent_pagina(1L) }, ignoreInit = TRUE)
+  sent_tabla_filtrada <- reactive({
+    if (is.null(sent_patron())) return(NULL)
+    f <- fechas()
+    sent_datos_rango(sent_inicio(f$start), f$end, medio_sel(), tono_sel())
+  })
   sent_titulares_total <- reactive({
+    d <- sent_tabla_filtrada()
+    if (!is.null(d)) return(nrow(d))
     fp <- sent_filtros_sql()
     tryCatch(dbGetQuery(pool, paste0(
       "SELECT COUNT(*)::int n FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id ", fp$conds),
       params = fp$params)$n, error = function(e) 0L)
   })
   sentimiento_titulares <- reactive({
-    fp <- sent_filtros_sql(); off <- (sent_pagina() - 1L) * 10L
+    off <- (sent_pagina() - 1L) * 10L
+    d <- sent_tabla_filtrada()
+    if (!is.null(d)) {
+      cols <- c("fecha", "fuente", "titulo", "sentimiento", "confianza")
+      if (off >= nrow(d)) return(d[FALSE, cols, drop = FALSE])
+      d <- d[order(d$fecha, d$procesado_en, decreasing = TRUE), , drop = FALSE]
+      return(d[seq.int(off + 1L, min(off + 10L, nrow(d))), cols, drop = FALSE])
+    }
+    fp <- sent_filtros_sql()
     tryCatch(dbGetQuery(pool, paste0(
       "SELECT n.fecha, n.fuente, n.titulo, ns.sentimiento, ns.confianza
        FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id ", fp$conds,
@@ -4145,16 +4184,8 @@ server <- function(input, output, session) {
     p %>% descargable(tr("media.tab.top_terms.chart2.title"), volumen()$total)
   })
 
-  outputOptions(output, "grafico_evolucion_concepto_por_medio", suspendWhenHidden = FALSE)
-  outputOptions(output, "grafico_evolucion_volumen_por_medio",  suspendWhenHidden = FALSE)
-  outputOptions(output, "grafico_terminos_por_medio",           suspendWhenHidden = FALSE)
-  outputOptions(output, "grafico_evolucion_terminos_por_medio", suspendWhenHidden = FALSE)
-  # Sin esto, red_coocurrencia_plotly (el más pesado: CTE sobre ~20M filas +
-  # layout de igraph en el servidor) recién empieza a calcularse cuando el
-  # usuario entra a la sub-pestaña "Red de palabras" -- en conexiones lentas
-  # esa carrera entre "el widget recién se inicializa" y "el usuario ya está
-  # mirando la pestaña" es lo que hacía parecer que el gráfico no aparecía.
-  outputOptions(output, "red_coocurrencia_plotly", suspendWhenHidden = FALSE)
+  # Los gráficos de Medios se calculan al abrir su pestaña. Precalcularlos
+  # cuando están ocultos bloquea los filtros de Sentimiento y Tendencias.
 }
 
 # ------------------------------------------------------------------------------
