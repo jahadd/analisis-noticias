@@ -25,7 +25,9 @@ for (env_file in env_candidates) {
       if (key == "PGPASSWORD_NOTICIAS")  Sys.setenv(PGPASSWORD_NOTICIAS  = val)
       if (key == "PGDATABASE_NOTICIAS")  Sys.setenv(PGDATABASE_NOTICIAS  = val)
       if (key %in% c("PGUSER_NOTICIAS_LECTURA", "PGPASSWORD_NOTICIAS_LECTURA",
-                     "PGUSER_NOTICIAS_TELEMETRIA", "PGPASSWORD_NOTICIAS_TELEMETRIA")) {
+                     "PGUSER_NOTICIAS_TELEMETRIA", "PGPASSWORD_NOTICIAS_TELEMETRIA",
+                     "PG_STATEMENT_TIMEOUT", "PG_CONNECT_TIMEOUT",
+                     "DASHBOARD_CACHE_SEGUNDOS")) {
         do.call(Sys.setenv, setNames(list(val), key))
       }
       if (key == "PGUSER")               Sys.setenv(PGUSER               = val)
@@ -50,13 +52,15 @@ pg_user_lectura         <- Sys.getenv("PGUSER_NOTICIAS_LECTURA", "")
 pg_password_lectura     <- Sys.getenv("PGPASSWORD_NOTICIAS_LECTURA", "")
 pg_user_telemetria      <- Sys.getenv("PGUSER_NOTICIAS_TELEMETRIA", "")
 pg_password_telemetria  <- Sys.getenv("PGPASSWORD_NOTICIAS_TELEMETRIA", "")
-if (nzchar(pg_user_lectura) && nzchar(pg_password_lectura)) {
-  pg_user <- pg_user_lectura
-  pg_password <- pg_password_lectura
-}
+# Sin usuario de telemetría propio se usa el general (PGUSER_NOTICIAS), no el
+# de lectura: noticias_lectura no puede insertar en noticias_interacciones.
 if (!(nzchar(pg_user_telemetria) && nzchar(pg_password_telemetria))) {
   pg_user_telemetria <- pg_user
   pg_password_telemetria <- pg_password
+}
+if (nzchar(pg_user_lectura) && nzchar(pg_password_lectura)) {
+  pg_user <- pg_user_lectura
+  pg_password <- pg_password_lectura
 }
 
 ollama_base_url <- Sys.getenv("OLLAMA_HOST", "http://localhost:11434")

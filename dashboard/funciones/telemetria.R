@@ -21,20 +21,33 @@ telemetria_valor <- function(valor, max_caracteres = TELEMETRIA_MAX_VALOR) {
   substr(enc2utf8(paste(valores, collapse = ", ")), 1L, max_caracteres)
 }
 
-# Devuelve una función sin argumentos que responde TRUE si todavía cabe un
-# evento (y lo cuenta) o FALSE si se pasó del tope. `reloj` se puede
-# reemplazar en las pruebas.
+# Devuelve una función que responde TRUE si todavía cabe un evento (y lo
+# cuenta) o FALSE si se pasó del tope. Con solo_consultar = TRUE responde lo
+# mismo pero no cuenta el evento. `reloj` se puede reemplazar en las pruebas.
 nuevo_limitador <- function(max_por_ventana, ventana_segundos = 60,
                             max_total = Inf,
                             reloj = function() as.numeric(Sys.time())) {
   marcas <- numeric(0)
   total <- 0
-  function() {
+  function(solo_consultar = FALSE) {
     ahora <- reloj()
     marcas <<- marcas[marcas > ahora - ventana_segundos]
     if (total >= max_total || length(marcas) >= max_por_ventana) return(FALSE)
-    marcas <<- c(marcas, ahora)
-    total <<- total + 1
+    if (!solo_consultar) {
+      marcas <<- c(marcas, ahora)
+      total <<- total + 1
+    }
     TRUE
   }
+}
+
+# TRUE si todos los limitadores admiten el evento; solo entonces lo cuentan
+# todos. Así un evento rechazado por uno no gasta el cupo de los otros.
+admitir_evento <- function(...) {
+  limitadores <- list(...)
+  for (limite in limitadores) {
+    if (!limite(solo_consultar = TRUE)) return(FALSE)
+  }
+  for (limite in limitadores) limite()
+  TRUE
 }

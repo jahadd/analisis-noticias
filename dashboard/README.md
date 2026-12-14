@@ -32,14 +32,14 @@ No se usa la carpeta `R/`, porque Shiny la cargaría sola antes de `app.R`.
 | `PGDATABASE_NOTICIAS` (o `PGDATABASE`) | Base de datos. | `noticias_chile` |
 | `PGUSER_NOTICIAS` / `PGPASSWORD_NOTICIAS` (o `PGUSER` / `PGPASSWORD`) | Usuario si no hay rol de lectura. | `noticias` / sin valor |
 | `PGUSER_NOTICIAS_LECTURA` / `PGPASSWORD_NOTICIAS_LECTURA` | Usuario de solo lectura (rol `noticias_lectura`, migración 0004). | sin valor: usa el de arriba |
-| `PGUSER_NOTICIAS_TELEMETRIA` / `PGPASSWORD_NOTICIAS_TELEMETRIA` | Usuario que solo inserta telemetría (rol `noticias_telemetria`). | sin valor: usa el de lectura |
+| `PGUSER_NOTICIAS_TELEMETRIA` / `PGPASSWORD_NOTICIAS_TELEMETRIA` | Usuario que solo inserta telemetría (rol `noticias_telemetria`). | sin valor: usa `PGUSER_NOTICIAS` |
 | `PG_STATEMENT_TIMEOUT` | Tiempo máximo de cada consulta (`30s`, `500ms`, `2min`). Un valor inválido usa el defecto. | `30s` |
 | `PG_CONNECT_TIMEOUT` | Segundos de espera al abrir una conexión. | `10` |
 | `DASHBOARD_CACHE_SEGUNDOS` | Vida de la caché de consultas compartida entre sesiones; `0` la desactiva. | `600` |
 | `OLLAMA_HOST` | Servidor Ollama para los embeddings de términos relacionados (opcional, solo con `ragnar`). | `http://localhost:11434` |
 
 Si existe un `.env` en `dashboard/`, en la carpeta de arriba o dos más arriba,
-se leen de él las variables `PG*` de la tabla (no las otras).
+se leen de él las variables de la tabla salvo `OLLAMA_HOST`.
 
 ## Ejecutar
 

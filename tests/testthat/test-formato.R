@@ -34,6 +34,9 @@ test_that("nombres_medios traduce los conocidos y deja los demás", {
 test_that("leer_fecha acepta ISO y día/mes/año, y no falla con basura", {
   expect_identical(leer_fecha("2025-01-31"), as.Date("2025-01-31"))
   expect_identical(leer_fecha(as.Date("2025-01-31")), as.Date("2025-01-31"))
+  expect_identical(leer_fecha("31/01/2025"), as.Date("2025-01-31"))
+  expect_identical(leer_fecha("5/1/2025"), as.Date("2025-01-05"))
+  expect_identical(leer_fecha("2025/01/31"), as.Date("2025-01-31"))
   expect_true(is.na(leer_fecha("no es fecha")))
   expect_true(is.na(leer_fecha(NA)))
   expect_true(is.na(leer_fecha(character(0))))

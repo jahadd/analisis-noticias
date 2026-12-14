@@ -30,7 +30,7 @@
                                               max_total = TELEMETRIA_MAX_SESION_TOTAL)
   aviso_limite_telemetria <- FALSE
   log_interaccion <- function(tipo, valor) {
-    if (!limite_telemetria_sesion() || !LIMITE_TELEMETRIA_PROCESO()) {
+    if (!admitir_evento(limite_telemetria_sesion, LIMITE_TELEMETRIA_PROCESO)) {
       if (!aviso_limite_telemetria) {
         message("[interacciones] tope de eventos alcanzado; se descartan eventos de esta sesión")
         aviso_limite_telemetria <<- TRUE

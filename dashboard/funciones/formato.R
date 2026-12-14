@@ -33,7 +33,12 @@ nombres_medios <- function(x) { y <- NOMBRES_MEDIOS[x]; y[is.na(y)] <- x[is.na(y
 # NA si no se puede leer, en vez de un error.
 leer_fecha <- function(x) {
   if (length(x) != 1L || is.na(x)) return(as.Date(NA))
-  d <- tryCatch(as.Date(x), error = function(e) as.Date(NA))
-  if (!is.na(d)) return(d)
-  tryCatch(as.Date(x, format = "%d/%m/%Y"), error = function(e) as.Date(NA))
+  if (inherits(x, "Date")) return(x)
+  x <- as.character(x)
+  # as.Date() sin formato lee "31/01/2025" como el año 31 (formato %Y/%m/%d),
+  # así que día/mes/año se reconoce primero.
+  if (grepl("^[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}$", x)) {
+    return(as.Date(x, format = "%d/%m/%Y"))
+  }
+  tryCatch(as.Date(x), error = function(e) as.Date(NA))
 }
