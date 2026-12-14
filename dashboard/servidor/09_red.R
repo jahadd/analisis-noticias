@@ -19,7 +19,7 @@
   observe({
     req(input$fuente_red)
     f <- fechas()
-    top <- tryCatch(dbGetQuery(pool, "
+    top <- tryCatch(consultar("
       SELECT t, SUM(n) AS total FROM (
         SELECT termino_a AS t, n FROM titulos_coocurrencia
           WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
@@ -63,8 +63,8 @@
     planos <- unique(alias_plano(unlist(lapply(foco, variantes_termino), use.names = FALSE)))
     base_params <- list(input$fuente_red, f$start, f$end,
                         as.integer(input$umbral_coocurrencia), as.integer(input$max_nodos_red))
-    ph_foco <- paste(sprintf("$%d", seq(6L, length.out = length(planos))), collapse = ", ")
-    ph_sw <- paste(sprintf("$%d", seq(6L + length(planos), length.out = length(sw))), collapse = ", ")
+    ph_foco <- marcadores(6L, length(planos))
+    ph_sw <- marcadores(6L + length(planos), length(sw))
     pa <- SQL_PLANO("termino_a"); pb <- SQL_PLANO("termino_b")
     q <- paste0("
       WITH sw_list(w) AS (SELECT unnest(ARRAY[", ph_sw, "]::text[])),
@@ -106,7 +106,7 @@
       ) entre_vecinos
     ")
     d <- tryCatch(
-      dbGetQuery(pool, q, params = c(base_params, as.list(planos), as.list(sw))),
+      consultar(q, params = c(base_params, as.list(planos), as.list(sw))),
       error = function(e) data.frame(termino_a = character(), termino_b = character(), peso = integer()))
     if (nrow(d) == 0L) return(d)
     d$peso <- as.numeric(d$peso)
@@ -136,7 +136,7 @@
     sw <- all_stopwords()
     foco <- red_foco()
     if (length(foco) > 0L) return(coocurrencia_red_foco(foco, f, sw))
-    ph_sw <- paste(sprintf("$%d", seq(6L, length.out = length(sw))), collapse = ", ")
+    ph_sw <- marcadores(6L, length(sw))
     q <- paste0("
       WITH sw_list(w) AS (SELECT unnest(ARRAY[", ph_sw, "]::text[])),
       top_terminos AS (
@@ -166,7 +166,7 @@
       LIMIT 500
     ")
     tryCatch(
-      dbGetQuery(pool, q, params = c(
+      consultar(q, params = c(
         list(input$fuente_red, f$start, f$end,
              as.integer(input$umbral_coocurrencia),
              as.integer(input$max_nodos_red)),

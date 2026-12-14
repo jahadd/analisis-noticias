@@ -6,7 +6,7 @@
     # de sus textos) solo cubre desde ahí -- mostrar el mínimo real de la tabla
     # (2007) contradeciría al resto de la pestaña.
     corpus_txt <- tryCatch({
-      r <- DBI::dbGetQuery(get_pool(),
+      r <- consultar(
         "SELECT COUNT(*)::float8 AS n, EXTRACT(YEAR FROM MIN(fecha))::int AS y FROM noticias WHERE fecha >= $1",
         params = list(FECHA_DESDE_DASHBOARD))
       sprintf(tr("info.corpus.text"), format(floor(r$n / 1e5) / 10, decimal.mark = ","), r$y)

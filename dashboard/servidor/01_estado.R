@@ -11,6 +11,13 @@
 
   pool <- get_pool()
 
+  # Lecturas: pasan por la caché compartida entre sesiones (funciones/cache.R).
+  consultar <- function(sql, params = NULL) {
+    consulta_con_cache(CACHE_CONSULTAS, sql, params, function(sql, params) {
+      if (is.null(params)) dbGetQuery(pool, sql) else dbGetQuery(pool, sql, params = params)
+    })
+  }
+
   # ---- Instrumentación de interacciones (pestaña Admin del sitio Flask) ----
   # Un INSERT liviano por evento en `noticias_interacciones`
   # (migrations/noticias/0003_interacciones.sql) -- nunca debe poder romper
@@ -18,10 +25,21 @@
   # get_pool() arriba. Los sliders y el buscador de texto van con debounce()
   # (no existía antes en este archivo, pero shiny ya está cargado) para no
   # escribir una fila por cada pixel arrastrado o cada tecla.
+  # Topes de tamaño y frecuencia: funciones/telemetria.R.
+  limite_telemetria_sesion <- nuevo_limitador(TELEMETRIA_MAX_SESION_MINUTO, 60,
+                                              max_total = TELEMETRIA_MAX_SESION_TOTAL)
+  aviso_limite_telemetria <- FALSE
   log_interaccion <- function(tipo, valor) {
+    if (!limite_telemetria_sesion() || !LIMITE_TELEMETRIA_PROCESO()) {
+      if (!aviso_limite_telemetria) {
+        message("[interacciones] tope de eventos alcanzado; se descartan eventos de esta sesión")
+        aviso_limite_telemetria <<- TRUE
+      }
+      return(invisible(NULL))
+    }
     tryCatch(
       dbExecute(get_pool_telemetria(), "INSERT INTO noticias_interacciones (tipo, valor) VALUES ($1, $2)",
-                params = list(tipo, as.character(valor))),
+                params = list(substr(tipo, 1L, TELEMETRIA_MAX_TIPO), telemetria_valor(valor))),
       error = function(e) message("[interacciones] ", tipo, ": ", e$message)
     )
   }
@@ -72,28 +90,7 @@
 
   store_disponible <- reactive({ !is.null(rag_store) })
 
-  # Helper: enriquece resultados VSS con fecha/fuente/titulo desde PostgreSQL
-  # El campo origin del store contiene el noticias.id
-  enriquecer_vss <- function(res) {
-    if (is.null(res) || nrow(res) == 0L) return(res)
-    ids <- res$origin[!is.na(res$origin)]
-    if (length(ids) == 0L) return(res)
-    con <- poolCheckout(pool)
-    meta <- tryCatch({
-      ids_quoted <- paste(vapply(ids, function(x) DBI::dbQuoteLiteral(con, x), character(1L)), collapse = ", ")
-      DBI::dbGetQuery(con,
-        paste0("SELECT id, fecha, fuente, titulo FROM noticias WHERE id IN (", ids_quoted, ")")
-      )
-    }, error = function(e) data.frame(id=character(), fecha=as.Date(character()),
-                                      fuente=character(), titulo=character()))
-    poolReturn(con)
-    res <- merge(res, meta, by.x = "origin", by.y = "id", all.x = TRUE)
-    res$fecha <- as.Date(res$fecha)
-    res
-  }
-
-  # Stopwords centralizadas (fuente única: stopwords.R en raíz del proyecto)
-  source("../stopwords.R")
+  # Stopwords centralizadas (stopwords.R se carga una vez en app.R)
   STOPWORDS_GRAFICOS <- STOPWORDS
 
   # Presets de fechas
@@ -212,23 +209,11 @@
   # por_ano: > 2 años → vista año a año; ≤ 2 años → vista mes a mes
   fechas <- reactive({
     req(input$fechas)
-    parse_fecha <- function(x) {
-      d <- suppressWarnings(as.Date(x))
-      if (!is.na(d)) return(d)
-      suppressWarnings(as.Date(x, format = "%d/%m/%Y"))
-    }
-    start <- parse_fecha(input$fechas[1])
-    end   <- parse_fecha(input$fechas[2])
+    start <- leer_fecha(input$fechas[1])
+    end   <- leer_fecha(input$fechas[2])
     req(!is.na(start), !is.na(end))
     anos  <- as.numeric(difftime(end, start, units = "days")) / 365.25
     list(start = start, end = end, anos = anos, por_ano = anos > 2)
   })
 
-  # Granularidad de las series temporales según el rango elegido: diaria hasta 62 días
-  # (rangos cortos como "últimos 7 días" colapsaban a un solo punto mensual), mensual
-  # hasta 2 años y anual después (mismo umbral que por_ano). Valores fijos → seguros
-  # de interpolar en SQL.
-  gran_tiempo <- function(f) {
-    dias <- as.numeric(difftime(f$end, f$start, units = "days"))
-    if (dias <= 62) "day" else if (f$por_ano) "year" else "month"
-  }
+  # gran_tiempo(f) está en funciones/formato.R.

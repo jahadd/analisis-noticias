@@ -63,8 +63,22 @@ ollama_base_url <- Sys.getenv("OLLAMA_HOST", "http://localhost:11434")
 
 # Límite por consulta (formato PostgreSQL: 30s, 1500ms, 2min). Se valida
 # porque se interpola en un SET (no admite parámetros).
-pg_statement_timeout <- Sys.getenv("PG_STATEMENT_TIMEOUT", "30s")
-if (!grepl("^[0-9]+(ms|s|min)?$", pg_statement_timeout)) pg_statement_timeout <- "30s"
+pg_statement_timeout <- validar_statement_timeout(Sys.getenv("PG_STATEMENT_TIMEOUT", "30s"))
+
+# Segundos de espera para abrir una conexión: sin esto, una base caída deja
+# el proceso de R (todas las sesiones) esperando el timeout de TCP.
+pg_connect_timeout <- suppressWarnings(as.integer(Sys.getenv("PG_CONNECT_TIMEOUT", "10")))
+if (is.na(pg_connect_timeout) || pg_connect_timeout < 1L) pg_connect_timeout <- 10L
+
+# Caché de lecturas compartida entre sesiones (funciones/cache.R). Los datos
+# se recalculan una vez al día; DASHBOARD_CACHE_SEGUNDOS=0 la desactiva.
+cache_segundos <- suppressWarnings(as.numeric(Sys.getenv("DASHBOARD_CACHE_SEGUNDOS", "600")))
+if (is.na(cache_segundos)) cache_segundos <- 600
+CACHE_CONSULTAS <- nueva_cache_consultas(cache_segundos)
+
+# Tope de eventos de telemetría de todas las sesiones de este proceso
+# (funciones/telemetria.R); cada sesión tiene además el suyo.
+LIMITE_TELEMETRIA_PROCESO <- nuevo_limitador(TELEMETRIA_MAX_PROCESO_MINUTO, 60)
 
 pool_global <- NULL
 
@@ -78,6 +92,8 @@ get_pool <- function() {
       user = pg_user,
       password = pg_password,
       dbname = pg_db,
+      connect_timeout = as.character(pg_connect_timeout),
+      application_name = "dashboard_noticias",
       onCreate = function(con) {
         tryCatch(dbExecute(con, "SET work_mem = '64MB'"), error = function(e) NULL)
         # Cortar consultas desbocadas (p. ej. regex sobre todos los titulares)
@@ -106,8 +122,15 @@ get_pool_telemetria <- function() {
       user = pg_user_telemetria,
       password = pg_password_telemetria,
       dbname = pg_db,
+      connect_timeout = as.character(pg_connect_timeout),
+      application_name = "dashboard_noticias_telemetria",
       minSize = 0,
-      maxSize = 2
+      maxSize = 2,
+      onCreate = function(con) {
+        # Un INSERT de telemetría nunca debe retener el proceso.
+        tryCatch(dbExecute(con, "SET statement_timeout = '5s'"),
+                 error = function(e) message("Aviso: no se pudo fijar statement_timeout (telemetría): ", e$message))
+      }
     )
   }
   pool_telemetria_global

@@ -21,10 +21,19 @@ suppressPackageStartupMessages({
 # Shiny muestra un mensaje genérico y el detalle queda en el log del servidor.
 options(shiny.sanitize.errors = TRUE)
 
+# Funciones puras (sin estado), con pruebas en tests/testthat/.
+source("funciones/sql.R", local = TRUE, encoding = "UTF-8")
+source("funciones/cache.R", local = TRUE, encoding = "UTF-8")
+source("funciones/telemetria.R", local = TRUE, encoding = "UTF-8")
+source("funciones/formato.R", local = TRUE, encoding = "UTF-8")
+
 source("config/conexion.R", local = TRUE, encoding = "UTF-8")
 
 source("i18n.R")
 source("terminos_alias.R")
+# Stopwords centralizadas (fuente única: stopwords.R en la raíz del proyecto;
+# en la imagen Docker queda en /srv/stopwords.R, también un nivel arriba).
+source("../stopwords.R")
 
 source("ui/recursos.R", local = TRUE, encoding = "UTF-8")
 source("ui/ui.R", local = TRUE, encoding = "UTF-8")

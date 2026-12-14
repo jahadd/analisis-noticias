@@ -3,9 +3,9 @@
     f <- fechas()
     cfg <- tabla_config()
     sw <- all_stopwords()
-    ph_dyn <- paste(sprintf("$%d", seq(3L, length.out = length(sw))), collapse = ", ")
+    ph_dyn <- marcadores(3L, length(sw))
     q <- paste0("SELECT COUNT(DISTINCT ", cfg$col_t, ") AS n FROM ", cfg$tabla, " WHERE fecha >= $1 AND fecha <= $2 AND ", cfg$col_t, " NOT IN (", ph_dyn, ")", cfg$filtro_tipo)
-    out <- dbGetQuery(pool, q, params = c(list(f$start, f$end), as.list(sw)))
+    out <- consultar(q, params = c(list(f$start, f$end), as.list(sw)))
     as.integer(as.numeric(out$n))
   })
 
@@ -14,7 +14,7 @@
     f <- fechas()
     cfg <- tabla_config()
     sw <- all_stopwords()
-    ph_dyn <- paste(sprintf("$%d", seq(3L, length.out = length(sw))), collapse = ", ")
+    ph_dyn <- marcadores(3L, length(sw))
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -23,7 +23,7 @@
       ORDER BY total DESC
       LIMIT 1
     ")
-    out <- dbGetQuery(pool, q, params = c(list(f$start, f$end), as.list(sw)))
+    out <- consultar(q, params = c(list(f$start, f$end), as.list(sw)))
     if (nrow(out) > 0L) out$total <- as.integer(as.numeric(out$total))
     out
   })
@@ -33,7 +33,7 @@
     f <- fechas()
     cfg <- tabla_config()
     sw <- all_stopwords()
-    ph_dyn <- paste(sprintf("$%d", seq(3L, length.out = length(sw))), collapse = ", ")
+    ph_dyn <- marcadores(3L, length(sw))
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -42,7 +42,7 @@
       ORDER BY total DESC
       LIMIT 10
     ")
-    out <- dbGetQuery(pool, q, params = c(list(f$start, f$end), as.list(sw)))
+    out <- consultar(q, params = c(list(f$start, f$end), as.list(sw)))
     if (nrow(out) > 0L) out$total <- as.integer(as.numeric(out$total))
     out
   })
@@ -87,7 +87,7 @@
     f <- fechas()
     cfg <- tabla_config()
     sw <- all_stopwords()
-    ph_dyn <- paste(sprintf("$%d", seq(3L, length.out = length(sw))), collapse = ", ")
+    ph_dyn <- marcadores(3L, length(sw))
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -96,7 +96,7 @@
       ORDER BY total DESC
       LIMIT 30
     ")
-    out <- dbGetQuery(pool, q, params = c(list(f$start, f$end), as.list(sw)))
+    out <- consultar(q, params = c(list(f$start, f$end), as.list(sw)))
     if (nrow(out) > 0L) out$total <- as.numeric(as.integer(out$total))
     out
   })
@@ -115,7 +115,7 @@
     # las líneas quedaban idénticas (superpuestas) y el gráfico mostraba "un solo
     # concepto". La tabla precalculada de frecuencias da una serie distinta por
     # palabra, que es exactamente "cómo evolucionó su presencia en los titulares".
-    ph <- paste(sprintf("$%d", seq(3L, length.out = length(terms))), collapse = ", ")
+    ph <- marcadores(3L, length(terms))
     q <- paste0("
       SELECT fecha, ", cfg$col_t, " AS termino, ", cfg$col_f, " AS frecuencia
       FROM ", cfg$tabla, "
@@ -123,7 +123,7 @@
       ORDER BY fecha
     ")
     params <- c(list(f$start, f$end), as.list(terms))
-    out <- dbGetQuery(pool, q, params = params)
+    out <- consultar(q, params = params)
     out$fecha <- as.Date(out$fecha)
     out$frecuencia <- as.integer(as.numeric(out$frecuencia))
     out

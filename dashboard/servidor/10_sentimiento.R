@@ -22,7 +22,7 @@
     ")
     tryCatch(
       {
-        r <- dbGetQuery(pool, q, params = fp$params)
+        r <- consultar(q, params = fp$params)
         if (nrow(r) > 0L) r$n <- as.integer(as.numeric(r$n))
         r
       },
@@ -32,16 +32,7 @@
 
   # ---- Sentimiento: helpers y paleta ----
   COL_SENT <- c(positivo = "#16a34a", neutral = "#94a3b8", negativo = "#dc2626")
-  NOMBRES_MEDIOS <- c(
-    "24horas"="24 Horas","adnradio"="ADN Radio","agricultura"="Agricultura","biobio"="Radio BíoBío",
-    "chvnoticias"="CHV Noticias","ciper"="Ciper","cnnchile"="CNN Chile","cooperativa"="Cooperativa",
-    "diariofinanciero"="D. Financiero","elciudadano"="El Ciudadano","eldinamo"="El Dínamo",
-    "elmostrador"="El Mostrador","elsiglo"="El Siglo","emol"="Emol","exante"="Ex-Ante",
-    "lacuarta"="La Cuarta","lahora"="La Hora","lanacion"="La Nación","latercera"="La Tercera",
-    "meganoticias"="Meganoticias","publimetro"="Publimetro","radiouchile"="Radio U. de Ch.",
-    "t13"="T13","theclinic"="The Clinic","redgol"="RedGol","lasegunda"="La Segunda",
-    "eldesconcierto"="El Desconcierto","quintopoder"="El Quinto Poder","izquierdadiario"="La Izquierda Diario")
-  nombres_medios <- function(x) { y <- NOMBRES_MEDIOS[x]; y[is.na(y)] <- x[is.na(y)]; unname(y) }
+  # NOMBRES_MEDIOS y nombres_medios() están en funciones/formato.R.
   sent_sin_datos <- function(msg = tr("sent.no_data")) {
     plot_ly(type = "scatter", mode = "markers") %>%
       add_annotations(text = msg, x = 0.5, y = 0.5, xref = "paper", yref = "paper",
@@ -59,6 +50,7 @@
     clic <- input$sent_bar_click
     if (is.null(clic)) return()
     if (identical(clic, "__clear__")) { tono_sel("todos"); return() }
+    if (!es_tono(clic)) return()  # el valor llega del navegador
     tono_sel(if (identical(tono_sel(), clic)) "todos" else clic)
   })
   # al cambiar de medio, resetear el filtro de tono
@@ -88,7 +80,7 @@
     f <- fechas()
     start <- sent_inicio(f$start)
     len <- as.integer(f$end - start) + 1L
-    tryCatch(dbGetQuery(pool, "
+    tryCatch(consultar("
       SELECT n.fecha, n.fuente, n.titulo, ns.sentimiento, ns.confianza, ns.procesado_en
       FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id
       WHERE n.fecha BETWEEN $1 AND $2 AND n.titulo ~* $3",
@@ -108,21 +100,13 @@
     if (tono != "todos") keep <- keep & d$sentimiento == tono
     d[keep, , drop = FALSE]
   }
-  # subtítulo dinámico
-  output$sent_subtitulo <- renderUI({
-    m <- medio_sel()
-    tags$p(class = "sent-hint", if (m == "todos")
-      tr("sent.subtitle.all_media")
-      else paste0(tr("sent.subtitle.showing_prefix"), " ", nombres_medios(m)))
-  })
-
   # ---- Cobertura real del análisis de sentimiento ----
   # No sirve el MIN/MAX global: existe una isla dic-2022/ene-2023 clasificada con
   # un modelo antiguo de menor calidad (qwen2.5:3b) y luego nada hasta 2026.
   # La cobertura vigente es el bloque contiguo MÁS RECIENTE de meses con
   # clasificación real; el tab se limita a ese bloque para ser coherente.
   sent_cobertura_fechas <- reactive({
-    r <- tryCatch(dbGetQuery(pool, "
+    r <- tryCatch(consultar("
       SELECT date_trunc('month', n.fecha)::date::text AS mes,
              COUNT(*)::int AS clasif,
              MIN(n.fecha)::text AS desde_mes,
@@ -175,7 +159,7 @@
     cond <- ""; params <- list(start, end)
     if (medio != "todos") { params <- c(params, list(medio)); cond <- " AND n.fuente = $3" }
     fp <- sent_con_palabras(cond, params); cond <- fp$cond; params <- fp$params
-    r <- tryCatch(dbGetQuery(pool, paste0("
+    r <- tryCatch(consultar(paste0("
       SELECT ns.sentimiento, COUNT(*)::int n
       FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id
       WHERE n.fecha >= $1 AND n.fecha <= $2", cond, " GROUP BY ns.sentimiento"),
@@ -277,7 +261,7 @@
     cond <- ""; params <- list(start, end)
     if (m != "todos") { params <- c(params, list(m)); cond <- " AND n.fuente = $3" }
     fp <- sent_con_palabras(cond, params); cond <- fp$cond; params <- fp$params
-    tryCatch(dbGetQuery(pool, paste0("
+    tryCatch(consultar(paste0("
       SELECT date_trunc('", gran_tiempo(f), "', n.fecha)::date AS periodo, ns.sentimiento, COUNT(*)::int n
       FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id
       WHERE n.fecha >= $1 AND n.fecha <= $2", cond, " GROUP BY 1, 2 ORDER BY 1"),
@@ -388,7 +372,7 @@
 
   # ---- Poblar selector de medios (los que tienen sentimiento) ----
   observe({
-    meds <- tryCatch(dbGetQuery(pool,
+    meds <- tryCatch(consultar(
       "SELECT DISTINCT n.fuente AS f FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id ORDER BY 1")$f,
       error = function(e) character(0))
     if (length(meds) == 0L) return()
@@ -425,7 +409,7 @@
     d <- sent_tabla_filtrada()
     if (!is.null(d)) return(nrow(d))
     fp <- sent_filtros_sql()
-    tryCatch(dbGetQuery(pool, paste0(
+    tryCatch(consultar(paste0(
       "SELECT COUNT(*)::int n FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id ", fp$conds),
       params = fp$params)$n, error = function(e) 0L)
   })
@@ -439,7 +423,7 @@
       return(d[seq.int(off + 1L, min(off + 10L, nrow(d))), cols, drop = FALSE])
     }
     fp <- sent_filtros_sql()
-    tryCatch(dbGetQuery(pool, paste0(
+    tryCatch(consultar(paste0(
       "SELECT n.fecha, n.fuente, n.titulo, ns.sentimiento, ns.confianza
        FROM noticias n JOIN noticias_sentimiento ns ON ns.id = n.id ", fp$conds,
       " ORDER BY n.fecha DESC, ns.procesado_en DESC LIMIT 10 OFFSET ", off),
@@ -488,7 +472,7 @@
   # ---- Nota de transparencia / cobertura ----
   output$sent_meta <- renderUI({
     f <- fechas(); start <- sent_inicio(f$start); end <- f$end
-    m <- tryCatch(dbGetQuery(pool, "
+    m <- tryCatch(consultar("
       SELECT COUNT(ns.id)::int clasif, COUNT(*)::int total,
              ROUND(AVG(ns.confianza))::int conf, MAX(ns.modelo) modelo
       FROM noticias n LEFT JOIN noticias_sentimiento ns ON ns.id = n.id
@@ -501,128 +485,4 @@
     div(class = "sent-meta", HTML(sprintf(
       tr("sent.meta.coverage"),
       format(m$clasif, big.mark = ".", decimal.mark = ","), format(m$total, big.mark = ".", decimal.mark = ","), cob, modelo, conf)))
-  })
-
-  # Poblar selector de medio para gráfico de actores (usa medios ya disponibles en sentimiento_por_fuente)
-  observe({
-    medios_disp <- sort(unique(sentimiento_por_fuente()$medio))
-    if (length(medios_disp) == 0L) medios_disp <- character(0L)
-    updateSelectInput(session, "medio_actor_sentimiento",
-      choices = medios_disp,
-      selected = if (length(medios_disp) > 0L) medios_disp[1] else NULL)
-  })
-
-  # Reactivo: sentimiento por actor político para el medio seleccionado
-  sentimiento_por_actor <- reactive({
-    req(input$medio_actor_sentimiento)
-    f <- fechas()
-    start <- sent_inicio(f$start)
-    tipos <- if (!is.null(input$tipo_actor_filtro) && length(input$tipo_actor_filtro) > 0)
-      input$tipo_actor_filtro else c("manual", "auto")
-    ph_tipos <- paste(sprintf("$%d", seq(4L, length.out = length(tipos))), collapse = ", ")
-    tryCatch({
-      r <- dbGetQuery(pool, paste0("
-        SELECT actor, sentimiento, SUM(n)::integer AS n
-        FROM actores_sentimiento
-        WHERE fuente = $1 AND fecha >= $2 AND fecha <= $3 AND tipo IN (", ph_tipos, ")
-        GROUP BY actor, sentimiento
-        ORDER BY actor, sentimiento
-      "), params = c(list(input$medio_actor_sentimiento, start, f$end), as.list(tipos)))
-      if (nrow(r) > 0L) r$n <- as.integer(as.numeric(r$n))
-      r
-    },
-    error = function(e) data.frame(actor = character(), sentimiento = character(), n = integer()))
-  })
-
-  output$grafico_sentimiento_por_actor <- renderPlotly({
-    d <- sentimiento_por_actor()
-    sin_datos_msg <- function(msg) {
-      plot_ly(type = "scatter", mode = "markers") %>%
-        add_annotations(text = msg, x = 0.5, y = 0.5,
-          xref = "paper", yref = "paper", showarrow = FALSE,
-          font = list(size = 14, color = "#6c757d")) %>%
-        layout(xaxis = list(showticklabels = FALSE), yaxis = list(showticklabels = FALSE)) %>%
-        config(displayModeBar = FALSE)
-    }
-    if (nrow(d) == 0L) {
-      return(sin_datos_msg("Sin datos. Ejecutar run_actores_sentimiento.R primero."))
-    }
-
-    # ── Proporciones por actor ────────────────────────────────────────────────
-    totales <- aggregate(n ~ actor, data = d, FUN = sum)
-    names(totales)[2] <- "total"
-    d <- merge(d, totales, by = "actor")
-    d$pct <- round(100 * d$n / d$total, 1)
-
-    # Pivot a wide (positivo, negativo)
-    pos_d <- d[d$sentimiento == "positivo", c("actor", "pct", "n")]
-    neg_d <- d[d$sentimiento == "negativo", c("actor", "pct", "n")]
-    names(pos_d)[2:3] <- c("pct_pos", "n_pos")
-    names(neg_d)[2:3] <- c("pct_neg", "n_neg")
-    wide <- merge(totales, pos_d, by = "actor", all.x = TRUE)
-    wide <- merge(wide, neg_d, by = "actor", all.x = TRUE)
-    for (col in c("pct_pos", "n_pos", "pct_neg", "n_neg")) {
-      wide[[col]][is.na(wide[[col]])] <- 0
-    }
-
-    # Ordenar por sentimiento neto (más positivo arriba)
-    wide$net <- wide$pct_pos - wide$pct_neg
-    wide <- wide[order(wide$net), ]
-    wide$actor <- factor(wide$actor, levels = wide$actor)
-
-    # Etiquetas: solo mostrar si barra >= 8 %
-    wide$label_pos <- ifelse(wide$pct_pos >= 8, paste0(wide$pct_pos, "%"), "")
-    wide$label_neg <- ifelse(wide$pct_neg >= 8, paste0(wide$pct_neg, "%"), "")
-
-    # ── Gráfico divergente ────────────────────────────────────────────────────
-    plot_ly(wide) %>%
-      add_trace(
-        y = ~actor, x = ~pct_pos,
-        type = "bar", orientation = "h",
-        name = "Positivo",
-        marker = list(color = "#27ae60", line = list(width = 0)),
-        text = ~label_pos,
-        textposition = "inside",
-        insidetextanchor = "middle",
-        textfont = list(color = "white", size = 11, family = "Arial"),
-        hovertemplate = "<b>%{y}</b><br>Positivo: %{x:.1f}%<extra></extra>"
-      ) %>%
-      add_trace(
-        y = ~actor, x = ~-pct_neg,
-        type = "bar", orientation = "h",
-        name = "Negativo",
-        marker = list(color = "#e74c3c", line = list(width = 0)),
-        text = ~label_neg,
-        textposition = "inside",
-        insidetextanchor = "middle",
-        textfont = list(color = "white", size = 11, family = "Arial"),
-        customdata = ~pct_neg,
-        hovertemplate = "<b>%{y}</b><br>Negativo: %{customdata:.1f}%<extra></extra>"
-      ) %>%
-      layout(
-        barmode       = "overlay",
-        xaxis         = list(
-          title       = list(text = "\u2190 Negativo  |  Positivo \u2192", font = list(size = 12)),
-          ticksuffix  = "%",
-          tickvals    = c(-100, -75, -50, -25, 0, 25, 50, 75, 100),
-          ticktext    = c("100%", "75%", "50%", "25%", "0", "25%", "50%", "75%", "100%"),
-          zeroline    = TRUE, zerolinecolor = "#333333", zerolinewidth = 2,
-          range       = c(-105, 105),
-          gridcolor   = "#eeeeee",
-          automargin  = TRUE
-        ),
-        yaxis         = list(
-          title       = "",
-          automargin  = TRUE,
-          tickfont    = list(size = 12)
-        ),
-        legend        = list(orientation = "h", x = 0.5, xanchor = "center", y = -0.08, yanchor = "top",
-                             traceorder = "normal",
-                             font = list(size = 10, family = "Arial, sans-serif"),
-                             tracegroupgap = 0),
-        plot_bgcolor  = "white",
-        paper_bgcolor = "white",
-        margin        = list(l = 10, r = 20, t = 20, b = 60)
-      ) %>%
-      config(displayModeBar = FALSE)
   })

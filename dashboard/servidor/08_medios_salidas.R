@@ -170,7 +170,7 @@
              m.gap_desde, m.gap_hasta, u.ultima::text AS ultima
       FROM ultimos u LEFT JOIN max_gaps m USING (fuente)
     "
-    d <- tryCatch(dbGetQuery(pool, q, params = list(start, f$end)),
+    d <- tryCatch(consultar(q, params = list(start, f$end)),
                   error = function(e) data.frame())
     if (nrow(d) == 0) return(d)
     d$dias_inactivo <- as.integer(f$end - as.Date(d$ultima))

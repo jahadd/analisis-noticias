@@ -6,7 +6,7 @@
     f <- fechas()
     start <- max(f$start, FECHA_DESDE_DASHBOARD)
     sw <- all_stopwords()
-    ph_dyn <- paste(sprintf("$%d", seq(4L, length.out = length(sw))), collapse = ", ")
+    ph_dyn <- marcadores(4L, length(sw))
     q <- paste0("
       SELECT ", cfg$col_t_pm, " AS termino, SUM(", cfg$col_f_pm, ") AS freq
       FROM ", cfg$tabla_pm, "
@@ -16,7 +16,7 @@
       LIMIT 25
     ")
     r <- tryCatch(
-      dbGetQuery(pool, q, params = c(list(start, f$end, selected_medio_terminos()), as.list(sw))),
+      consultar(q, params = c(list(start, f$end, selected_medio_terminos()), as.list(sw))),
       error = function(e) data.frame(termino = character(), freq = integer())
     )
     if (is.null(r) || nrow(r) == 0) return(data.frame(termino = character(), freq = integer()))
@@ -34,7 +34,7 @@
     terms <- head(top$termino, 30L)
     f <- fechas()
     start <- max(f$start, FECHA_DESDE_DASHBOARD)
-    ph <- paste(sprintf("$%d", seq(4L, length.out = length(terms))), collapse = ", ")
+    ph <- marcadores(4L, length(terms))
     q <- paste0("
       SELECT fecha, ", cfg$col_t_pm, " AS termino, SUM(", cfg$col_f_pm, ") AS frecuencia
       FROM ", cfg$tabla_pm, "
@@ -44,7 +44,7 @@
     ")
     tryCatch(
       {
-        r <- dbGetQuery(pool, q, params = c(list(start, f$end, selected_medio_terminos()), as.list(terms)))
+        r <- consultar(q, params = c(list(start, f$end, selected_medio_terminos()), as.list(terms)))
         r$fecha <- as.Date(r$fecha)
         r$frecuencia <- as.integer(as.numeric(r$frecuencia))
         r
@@ -72,7 +72,7 @@
       ORDER BY fecha, termino
     ")
     tryCatch({
-      r <- dbGetQuery(pool, q, params = c(list(start, f$end, medio_sel), as.list(terms)))
+      r <- consultar(q, params = c(list(start, f$end, medio_sel), as.list(terms)))
       if (nrow(r) == 0) return(r)
       r$fecha <- as.Date(r$fecha)
       r$frecuencia <- as.integer(as.numeric(r$frecuencia))

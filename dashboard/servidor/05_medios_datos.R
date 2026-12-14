@@ -2,24 +2,9 @@
   # Las palabras buscadas quedan disponibles en ambos paneles.
   terminos_anadidos_por_clic_medios <- terminos_anadidos_por_clic
 
-  # Top 10 términos para el selector de Medios (misma lógica que Tendencias)
-  top_10_medios <- reactive({
-    f <- fechas()
-    cfg <- tabla_config()
-    sw <- all_stopwords()
-    ph_dyn <- paste(sprintf("$%d", seq(3L, length.out = length(sw))), collapse = ", ")
-    q <- paste0("
-      SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
-      FROM ", cfg$tabla, "
-      WHERE fecha >= $1 AND fecha <= $2 AND ", cfg$col_t, " NOT IN (", ph_dyn, ")", cfg$filtro_tipo, "
-      GROUP BY termino
-      ORDER BY total DESC
-      LIMIT 10
-    ")
-    out <- dbGetQuery(pool, q, params = c(list(f$start, f$end), as.list(sw)))
-    if (nrow(out) > 0L) out$total <- as.integer(as.numeric(out$total))
-    out
-  })
+  # Top 10 términos para el selector de Medios: es la misma consulta que
+  # Tendencias (servidor/02_tendencias_datos.R), así que se reutiliza.
+  top_10_medios <- top_10_evol
 
   terminos_medios_disponibles <- reactive({
     top <- top_10_medios()
@@ -35,7 +20,7 @@
     if (nchar(busq) == 0) return(NULL)
     f <- fechas()
     cfg <- tabla_config()
-    patron <- paste0(gsub("_", "\\\\_", gsub("%", "\\\\%", gsub("\\\\", "\\\\\\\\", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
+    patron <- patron_prefijo_like(busq)
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -46,7 +31,7 @@
         total DESC
       LIMIT 20
     ")
-    out <- dbGetQuery(pool, q, params = list(f$start, f$end, patron, busq))
+    out <- consultar(q, params = list(f$start, f$end, patron, busq))
     if (nrow(out) == 0) return(out)
     out$total <- as.integer(as.numeric(out$total))
     if (requireNamespace("SnowballC", quietly = TRUE) && nrow(out) > 1) {
@@ -91,7 +76,7 @@
         GROUP BY fuente
       ")
       r <- tryCatch(
-        dbGetQuery(pool, q, params = list(start, f$end, terms[i])),
+        consultar(q, params = list(start, f$end, terms[i])),
         error = function(e) data.frame(medio = character(), n = integer())
       )
       r$n <- as.integer(as.numeric(r$n))

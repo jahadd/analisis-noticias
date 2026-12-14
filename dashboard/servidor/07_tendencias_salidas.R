@@ -74,7 +74,7 @@
     if (nchar(busq) == 0) return(NULL)
     f <- fechas()
     cfg <- tabla_config()
-    patron <- paste0(gsub("_", "\\\\_", gsub("%", "\\\\%", gsub("\\\\", "\\\\\\\\", busq, fixed = TRUE), fixed = TRUE), fixed = TRUE), "%")
+    patron <- patron_prefijo_like(busq)
     q <- paste0("
       SELECT ", cfg$col_t, " AS termino, SUM(", cfg$col_f, ") AS total
       FROM ", cfg$tabla, "
@@ -85,7 +85,7 @@
         total DESC
       LIMIT 20
     ")
-    out <- dbGetQuery(pool, q, params = list(f$start, f$end, patron, busq))
+    out <- consultar(q, params = list(f$start, f$end, patron, busq))
     if (nrow(out) == 0) return(out)
     out$total <- as.integer(as.numeric(out$total))
     # Agrupar variantes morfológicas (plural, conjugaciones) usando stemming español

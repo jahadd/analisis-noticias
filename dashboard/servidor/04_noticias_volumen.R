@@ -7,7 +7,7 @@
       FROM metricas_titulos_diarias
       WHERE fecha >= $1 AND fecha <= $2
     "
-    r <- dbGetQuery(pool, q, params = list(f$start, f$end))
+    r <- consultar(q, params = list(f$start, f$end))
     total <- as.numeric(as.integer(r$total))
     dias <- as.numeric(as.integer(r$dias))
     list(total = total, dias = dias, promedio = if (dias > 0) round(total / dias, 1) else 0)
@@ -40,12 +40,12 @@
       if (length(ids_sem) == 0L) return(0L)
       # DBI/RPostgres no bindea un vector como array PG (lo trata como batch);
       # expandir a placeholders individuales, como en el resto del archivo.
-      ph_ids <- paste(sprintf("$%d", seq_along(ids_sem)), collapse = ", ")
+      ph_ids <- marcadores(1L, length(ids_sem))
       filtro_medio_sql <- if (!is.null(medio)) paste0(" AND fuente = $", length(ids_sem) + 1L) else ""
       q <- paste0("SELECT COUNT(*) AS n FROM noticias WHERE id = ANY(ARRAY[", ph_ids, "]::text[])", filtro_medio_sql)
       params <- as.list(ids_sem)
       if (!is.null(medio)) params <- c(params, list(medio))
-      out <- dbGetQuery(pool, q, params = params)
+      out <- consultar(q, params = params)
       return(as.integer(as.numeric(out$n)))
     }
 
@@ -55,10 +55,9 @@
     params <- list(start, f$end)
     if (!is.null(medio)) params <- c(params, list(medio))
     if (nchar(busq) > 0L) {
-      busq_esc <- gsub("([.+*?\\[\\](){}|^$\\\\])", "\\\\\\1", busq, perl = TRUE)
-      params <- c(params, list(paste0("\\y", busq_esc, "\\y")))
+      params <- c(params, list(patron_palabra_regex(busq)))
     }
-    out <- dbGetQuery(pool, q, params = params)
+    out <- consultar(q, params = params)
     as.integer(as.numeric(out$n))
   })
 
@@ -92,7 +91,7 @@
       if (length(ids_sem) == 0L) return(data.frame(titulo = character(), fecha = character(), medio = character(), url = character()))
       # DBI/RPostgres no bindea un vector como array PG (lo trata como batch);
       # expandir a placeholders individuales, como en el resto del archivo.
-      ph_ids <- paste(sprintf("$%d", seq_along(ids_sem)), collapse = ", ")
+      ph_ids <- marcadores(1L, length(ids_sem))
       n_ids <- length(ids_sem)
       filtro_medio_sql <- if (!is.null(medio)) paste0(" AND fuente = $", n_ids + 1L) else ""
       idx_offset <- n_ids + if (!is.null(medio)) 2L else 1L
@@ -105,7 +104,7 @@
       params <- as.list(ids_sem)
       if (!is.null(medio)) params <- c(params, list(medio))
       params <- c(params, list((pg - 1L) * 5L))
-      return(dbGetQuery(pool, q, params = params))
+      return(consultar(q, params = params))
     }
 
     # Construir cláusulas dinámicamente
@@ -123,11 +122,10 @@
     params <- list(start, f$end)
     if (!is.null(medio)) params <- c(params, list(medio))
     if (nchar(busq) > 0L) {
-      busq_esc <- gsub("([.+*?\\[\\](){}|^$\\\\])", "\\\\\\1", busq, perl = TRUE)
-      params <- c(params, list(paste0("\\y", busq_esc, "\\y")))
+      params <- c(params, list(patron_palabra_regex(busq)))
     }
     params <- c(params, list((pg - 1L) * 5L))
-    dbGetQuery(pool, q, params = params)
+    consultar(q, params = params)
   })
 
   # Serie temporal: noticias por día (para pestaña Volumen)
@@ -139,7 +137,7 @@
       WHERE fecha >= $1 AND fecha <= $2
       ORDER BY fecha
     "
-    out <- dbGetQuery(pool, q, params = list(f$start, f$end))
+    out <- consultar(q, params = list(f$start, f$end))
     if (nrow(out) > 0L) out$total_noticias <- as.integer(as.numeric(out$total_noticias))
     out
   })
@@ -166,7 +164,7 @@
       ")
     }
     tryCatch({
-      r <- dbGetQuery(pool, q, params = list(start, f$end))
+      r <- consultar(q, params = list(start, f$end))
       if (nrow(r) == 0) return(r)
       r$total <- as.integer(as.numeric(r$total))
       r
@@ -301,7 +299,7 @@
       GROUP BY fuente
       ORDER BY total DESC
     "
-    out <- dbGetQuery(pool, q, params = list(start, f$end))
+    out <- consultar(q, params = list(start, f$end))
     if (nrow(out) > 0L) out$total <- as.numeric(as.integer(out$total))
     out
   })
