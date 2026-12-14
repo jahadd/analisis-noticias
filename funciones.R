@@ -288,7 +288,7 @@ limpiar_texto <- function(x) {
 revisar_scraping <- function(data) {
   try({
     message(paste("listo", deparse(substitute(data)), "-", lubridate::now()))
-    if ("tbl" %in% class(data)) message(paste(nrow(data), "noticias obtenidas"))
+    if (inherits(data, "tbl")) message(paste(nrow(data), "noticias obtenidas"))
   })
 }
 
