@@ -31,10 +31,10 @@ resultados_enlaces <- map(enlaces, \(enlace) {
       html_elements(".card__content") |>
       html_elements("a") |>
       html_attr("href") |>
-      str_subset("dfsud", negate = T) |>
-      str_subset("ultimasnoticias/p", negate = T) |>
-      str_subset("taxport", negate = T) |>
-      str_subset("/p/\\d+$", negate = T) |>
+      str_subset("dfsud", negate = TRUE) |>
+      str_subset("ultimasnoticias/p", negate = TRUE) |>
+      str_subset("taxport", negate = TRUE) |>
+      str_subset("/p/\\d+$", negate = TRUE) |>
       str_trim() |>
       (\(x) x[nchar(x) > 40])() |>
       unique()
@@ -85,10 +85,10 @@ resultados_categorias <- map(categorias, \(enlace) {
       html_elements(".card__content") |>
       html_elements("a") |>
       html_attr("href") |>
-      str_subset("taxport", negate = T) |>
-      str_subset("total-brands", negate = T) |>
-      str_subset("dfsud", negate = T) |>
-      str_subset("/p/\\d+$", negate = T) |>
+      str_subset("taxport", negate = TRUE) |>
+      str_subset("total-brands", negate = TRUE) |>
+      str_subset("dfsud", negate = TRUE) |>
+      str_subset("/p/\\d+$", negate = TRUE) |>
       str_trim() |>
       (\(x) x[nchar(x) > 40])() |>
       unique()

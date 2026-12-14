@@ -59,7 +59,7 @@ opinion_sesion <- opinion_html |>
   html_attr("href")
 
 opinion_enlaces <- opinion_sesion |> 
-  str_subset("opinion/site|twitter", negate = T) |> 
+  str_subset("opinion/site|twitter", negate = TRUE) |> 
   str_subset("/opinion/") |> 
   tibble() |> 
   rename(url = 1) |> 

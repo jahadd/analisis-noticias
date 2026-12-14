@@ -88,7 +88,7 @@ enlaces_noticias <- map(enlaces_meses_parcial, \(enlace_mes) {
       html_elements("a") |>
       html_attr("href") |> 
       str_subset("\\/noticias") |> 
-      str_subset("Deportes|Autos", negate = T)
+      str_subset("Deportes|Autos", negate = TRUE)
     
     message(glue("Se obtuvieron {length(noticias_seccion_links)} noticias en {enlace}"))
     return(noticias_seccion_links)
