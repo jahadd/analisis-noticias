@@ -18,7 +18,7 @@
 # Variables:
 #   PGHOST, PGPORT, PGUSER, PGPASSWORD  conexión (el usuario debe poder crear bases)
 #   PSQL                comando psql (por defecto "psql"); con Docker, por ejemplo:
-#                       PSQL="docker compose exec -T postgres psql -U postgres"
+#                       PSQL="docker compose exec -T postgres psql -U noticias"
 #   BASE_REFERENCIA     base ya migrada que se usa en vez de crear una temporal
 #   BASE_MANTENIMIENTO  base desde la que se crea y borra la temporal (postgres)
 #
