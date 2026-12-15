@@ -73,6 +73,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q <<'SQL'
           CREATE ROLE ci_lectura LOGIN PASSWORD 'ci_lectura' IN ROLE noticias_lectura;
           CREATE ROLE ci_telemetria LOGIN PASSWORD 'ci_telemetria' IN ROLE noticias_telemetria;
+          -- Sin LOGIN: simula una base que no deja entrar hasta que se le da LOGIN.
+          CREATE ROLE ci_vuelve NOLOGIN PASSWORD 'ci_vuelve' IN ROLE noticias_lectura;
           SQL
 
       # --- R ---
@@ -133,6 +135,8 @@ jobs:
         run: |
           shiny::testServer(shiny::shinyAppDir("."), {
             session$flushReact()
+            stopifnot(is.data.frame(consultar("SELECT 1 AS x")))
+            stopifnot(isTRUE(shiny::isolate(base_ok())))
           })
           cat("server: ok\n")
 
@@ -156,3 +160,85 @@ jobs:
           echo "HTTP $codigo"
           test "$codigo" = "200"
           grep -q "Monitor de Noticias Chile" "$RUNNER_TEMP/pagina.html"
+
+      # --- Base de datos caída (dashboard/funciones/base_datos.R) ---
+      # El texto del aviso llega por el websocket de Shiny, no en el HTML de la
+      # página: se comprueba con testServer; el curl comprueba que la página
+      # carga igual (HTTP 200) y trae el lugar del aviso.
+      - name: Con la base apagada el dashboard muestra el aviso (es y en)
+        working-directory: dashboard
+        env:
+          PGPORT: "5499"
+          PGUSER_NOTICIAS_LECTURA: ci_lectura
+          PGPASSWORD_NOTICIAS_LECTURA: ci_lectura
+          PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
+          PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
+        shell: Rscript {0}
+        run: |
+          shiny::testServer(shiny::shinyAppDir("."), {
+            texto <- function(x) paste(unlist(x), collapse = " ")
+            session$flushReact()
+            r <- tryCatch(consultar("SELECT 1 AS x"), error = identity)
+            stopifnot(inherits(r, "shiny.silent.error"))
+            session$flushReact()
+            stopifnot(isFALSE(shiny::isolate(base_ok())))
+            stopifnot(grepl("No pudimos conectar con la base de datos", texto(output$aviso_base), fixed = TRUE))
+            session$setInputs(babel_lang = "en")
+            stopifnot(grepl("connect to the database", texto(output$aviso_base), fixed = TRUE))
+          })
+          cat("aviso con la base apagada: ok\n")
+
+      - name: Cuando la base vuelve el dashboard se recupera sin reiniciar
+        working-directory: dashboard
+        env:
+          PGUSER_NOTICIAS_LECTURA: ci_vuelve
+          PGPASSWORD_NOTICIAS_LECTURA: ci_vuelve
+          PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
+          PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
+          DASHBOARD_REINTENTO_BASE_SEGUNDOS: "1"
+        shell: Rscript {0}
+        run: |
+          shiny::testServer(shiny::shinyAppDir("."), {
+            texto <- function(x) paste(unlist(x), collapse = " ")
+            r <- tryCatch(consultar("SELECT count(*) AS n FROM noticias"), error = identity)
+            stopifnot(inherits(r, "shiny.silent.error"))
+            session$flushReact()
+            stopifnot(isFALSE(shiny::isolate(base_ok())))
+            stopifnot(grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
+            # La base "vuelve": el rol ya puede entrar.
+            estado <- system2("psql", c("-v", "ON_ERROR_STOP=1", "-q", "-c", shQuote("ALTER ROLE ci_vuelve LOGIN")))
+            stopifnot(identical(as.integer(estado), 0L))
+            Sys.sleep(1.5)
+            session$elapse(1500)
+            session$flushReact()
+            stopifnot(isTRUE(shiny::isolate(base_ok())))
+            stopifnot(!grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
+            r <- consultar("SELECT count(*) AS n FROM noticias")
+            stopifnot(is.data.frame(r), nrow(r) == 1L)
+          })
+          cat("recuperación sin reiniciar: ok\n")
+
+      - name: Con la base apagada la página carga (HTTP 200)
+        working-directory: dashboard
+        env:
+          PGPORT: "5499"
+          PGUSER_NOTICIAS_LECTURA: ci_lectura
+          PGPASSWORD_NOTICIAS_LECTURA: ci_lectura
+          PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
+          PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
+        run: |
+          nohup Rscript -e "shiny::runApp('.', port = 3839, host = '127.0.0.1', launch.browser = FALSE)" \
+            > "$RUNNER_TEMP/shiny-caida.log" 2>&1 &
+          pid=$!
+          codigo=000
+          for i in $(seq 1 60); do
+            codigo=$(curl -s -o "$RUNNER_TEMP/pagina-caida.html" -w '%{http_code}' http://127.0.0.1:3839/ || true)
+            [ "$codigo" = "200" ] && break
+            sleep 2
+          done
+          kill "$pid" || true
+          cat "$RUNNER_TEMP/shiny-caida.log"
+          echo "HTTP $codigo"
+          test "$codigo" = "200"
+          grep -q "Monitor de Noticias Chile" "$RUNNER_TEMP/pagina-caida.html"
+          grep -q 'id="aviso_base"' "$RUNNER_TEMP/pagina-caida.html"

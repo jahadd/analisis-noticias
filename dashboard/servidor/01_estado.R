@@ -9,20 +9,52 @@
   })
   tr <- function(key) i18n_tr(key, current_lang())
 
-  pool <- get_pool()
+  # ---- Base caída (funciones/base_datos.R) ----
+  # base_ok es FALSE mientras PostgreSQL no responde: arriba se muestra el
+  # aviso y consultar() termina en silencio, sin el error rojo de Shiny.
+  base_ok <- reactiveVal(!VIGILANTE_BASE$caida())
+  # Solo las salidas que quedaron sin datos por la caída dependen de base_ok:
+  # se recalculan solas cuando la base vuelve, y una caída no recalcula las
+  # que ya tenían datos. Fuera de un contexto reactivo no hay nada que
+  # registrar (leer un reactiveVal ahí es un error).
+  depender_de_base <- function() invisible(tryCatch(base_ok(), error = function(e) NULL))
+
+  observe({
+    if (base_ok()) return()
+    invalidateLater(VIGILANTE_BASE$intervalo * 1000)
+    if (VIGILANTE_BASE$comprobar()) base_ok(TRUE)
+  })
+
+  output$aviso_base <- renderUI({
+    if (base_ok()) return(NULL)
+    aviso_base_caida(tr)
+  })
 
   # Lecturas: pasan por la caché compartida entre sesiones (funciones/cache.R).
+  # El pool se pide en cada consulta (get_pool): si no se pudo crear al
+  # arrancar, se vuelve a intentar.
+  # Con la base caída, lo que ya está en la caché se sigue mostrando y lo que
+  # no, espera en silencio sin volver a intentar.
   consultar <- function(sql, params = NULL) {
-    consulta_con_cache(CACHE_CONSULTAS, sql, params, function(sql, params) {
-      if (is.null(params)) dbGetQuery(pool, sql) else dbGetQuery(pool, sql, params = params)
+    consulta_protegida(function() {
+      consulta_con_cache(CACHE_CONSULTAS, sql, params, function(sql, params) {
+        if (!isolate(base_ok())) {
+          depender_de_base()
+          req(FALSE)
+        }
+        pool <- get_pool()
+        if (is.null(params)) dbGetQuery(pool, sql) else dbGetQuery(pool, sql, params = params)
+      })
+    }, VIGILANTE_BASE, al_caer = function() {
+      base_ok(FALSE)
+      depender_de_base()
     })
   }
 
   # ---- Instrumentación de interacciones (pestaña Admin del sitio Flask) ----
   # Un INSERT liviano por evento en `noticias_interacciones`
   # (migrations/noticias/0003_interacciones.sql) -- nunca debe poder romper
-  # el dashboard si la BD tiene un hipo, mismo estilo tryCatch que ya usa
-  # get_pool() arriba. Los sliders y el buscador de texto van con debounce()
+  # el dashboard si la BD tiene un hipo. Los sliders y el buscador de texto van con debounce()
   # (no existía antes en este archivo, pero shiny ya está cargado) para no
   # escribir una fila por cada pixel arrastrado o cada tecla.
   # Topes de tamaño y frecuencia: funciones/telemetria.R.
@@ -30,6 +62,9 @@
                                               max_total = TELEMETRIA_MAX_SESION_TOTAL)
   aviso_limite_telemetria <- FALSE
   log_interaccion <- function(tipo, valor) {
+    # Con la base caída no se intenta: cada intento podría esperar
+    # PG_CONNECT_TIMEOUT segundos.
+    if (!isolate(base_ok())) return(invisible(NULL))
     if (!admitir_evento(limite_telemetria_sesion, LIMITE_TELEMETRIA_PROCESO)) {
       if (!aviso_limite_telemetria) {
         message("[interacciones] tope de eventos alcanzado; se descartan eventos de esta sesión")

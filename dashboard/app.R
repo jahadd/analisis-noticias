@@ -26,6 +26,7 @@ source("funciones/sql.R", local = TRUE, encoding = "UTF-8")
 source("funciones/cache.R", local = TRUE, encoding = "UTF-8")
 source("funciones/telemetria.R", local = TRUE, encoding = "UTF-8")
 source("funciones/formato.R", local = TRUE, encoding = "UTF-8")
+source("funciones/base_datos.R", local = TRUE, encoding = "UTF-8")
 
 source("config/conexion.R", local = TRUE, encoding = "UTF-8")
 

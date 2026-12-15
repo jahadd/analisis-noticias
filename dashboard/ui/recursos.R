@@ -241,6 +241,17 @@ UI_CSS <- "
         font-weight: 400;
         letter-spacing: 0.01em;
       }
+      /* Aviso de base de datos caída (funciones/base_datos.R). */
+      .aviso-base {
+        background: #fff7e6;
+        border: 1px solid #f0b429;
+        border-left: 4px solid #d97706;
+        border-radius: 6px;
+        color: #5c3c00;
+        padding: 0.75rem 1rem;
+        margin: 0 0 1rem 0;
+        font-size: 1rem;
+      }
       /* El botón de volver al escritorio lo pone únicamente la página wrapper
          /analisis-noticias-chile (fijo, superpuesto sobre el iframe). Este
          título igual reserva el padding-right SIEMPRE (también en modo
@@ -899,6 +910,10 @@ UI_CSS <- "
       /* Si una salida que carga contiene otra que tambien carga (p. ej.
          el bloque de Sentimiento con sus graficos), se ve un solo loader. */
       .carga-visible .carga-visible > .carga-overlay { display: none; }
+      /* El aviso de base caída está vacío casi siempre: sin loader, para que
+         no ocupe espacio mientras cargan las demás salidas. */
+      #aviso_base.carga-visible { min-height: 0; }
+      #aviso_base > .carga-overlay { display: none; }
     "
 
 UI_JS_STANDALONE_Y_CARGA <- "

@@ -27,7 +27,7 @@ for (env_file in env_candidates) {
       if (key %in% c("PGUSER_NOTICIAS_LECTURA", "PGPASSWORD_NOTICIAS_LECTURA",
                      "PGUSER_NOTICIAS_TELEMETRIA", "PGPASSWORD_NOTICIAS_TELEMETRIA",
                      "PG_STATEMENT_TIMEOUT", "PG_CONNECT_TIMEOUT",
-                     "DASHBOARD_CACHE_SEGUNDOS")) {
+                     "DASHBOARD_CACHE_SEGUNDOS", "DASHBOARD_REINTENTO_BASE_SEGUNDOS")) {
         do.call(Sys.setenv, setNames(list(val), key))
       }
       if (key == "PGUSER")               Sys.setenv(PGUSER               = val)
@@ -84,63 +84,67 @@ CACHE_CONSULTAS <- nueva_cache_consultas(cache_segundos)
 # (funciones/telemetria.R); cada sesión tiene además el suyo.
 LIMITE_TELEMETRIA_PROCESO <- nuevo_limitador(TELEMETRIA_MAX_PROCESO_MINUTO, 60)
 
-pool_global <- NULL
+# Los pools se crean la primera vez que se usan y, si la base no responde,
+# se reintenta en el uso siguiente (funciones/base_datos.R): el proceso
+# arranca aunque PostgreSQL esté caído y se recupera sin reiniciarlo.
+PROVEEDOR_POOL <- nuevo_proveedor_pool(function() {
+  if (!nzchar(pg_password)) stop("Definir PGPASSWORD para el dashboard.")
+  dbPool(
+    RPostgres::Postgres(),
+    host = pg_host,
+    port = pg_port,
+    user = pg_user,
+    password = pg_password,
+    dbname = pg_db,
+    connect_timeout = as.character(pg_connect_timeout),
+    application_name = "dashboard_noticias",
+    # Revisar cada 15 s las conexiones guardadas: tras un reinicio de la
+    # base, las rotas se reemplazan pronto en vez de fallar hasta 60 s.
+    validationInterval = 15,
+    onCreate = function(con) {
+      tryCatch(dbExecute(con, "SET work_mem = '64MB'"), error = function(e) NULL)
+      # Cortar consultas desbocadas (p. ej. regex sobre todos los titulares)
+      # para que no retengan conexiones del pool indefinidamente.
+      tryCatch(dbExecute(con, paste0("SET statement_timeout = '", pg_statement_timeout, "'")),
+               error = function(e) message("Aviso: no se pudo fijar statement_timeout: ", e$message))
+    }
+  )
+  # Las vistas terminos_unificados_* las crea la migración 0004 de Paginaweb
+  # (migrations/noticias/); el dashboard ya no necesita permiso de CREATE.
+})
+get_pool <- PROVEEDOR_POOL$obtener
 
-get_pool <- function() {
-  if (is.null(pool_global)) {
-    if (!nzchar(pg_password)) stop("Definir PGPASSWORD para el dashboard.")
-    pool_global <<- dbPool(
-      RPostgres::Postgres(),
-      host = pg_host,
-      port = pg_port,
-      user = pg_user,
-      password = pg_password,
-      dbname = pg_db,
-      connect_timeout = as.character(pg_connect_timeout),
-      application_name = "dashboard_noticias",
-      onCreate = function(con) {
-        tryCatch(dbExecute(con, "SET work_mem = '64MB'"), error = function(e) NULL)
-        # Cortar consultas desbocadas (p. ej. regex sobre todos los titulares)
-        # para que no retengan conexiones del pool indefinidamente.
-        tryCatch(dbExecute(con, paste0("SET statement_timeout = '", pg_statement_timeout, "'")),
-                 error = function(e) message("Aviso: no se pudo fijar statement_timeout: ", e$message))
-      }
-    )
-    # Las vistas terminos_unificados_* las crea la migración 0004 de Paginaweb
-    # (migrations/noticias/); el dashboard ya no necesita permiso de CREATE.
-  }
-  pool_global
-}
+# Estado de la base para todas las sesiones: con la base caída se pregunta
+# como mucho una vez cada DASHBOARD_REINTENTO_BASE_SEGUNDOS (15 por defecto).
+reintento_base <- suppressWarnings(as.numeric(Sys.getenv("DASHBOARD_REINTENTO_BASE_SEGUNDOS", "15")))
+if (is.na(reintento_base) || reintento_base < 1) reintento_base <- 15
+VIGILANTE_BASE <- nuevo_vigilante_base(function() base_responde(get_pool), intervalo = reintento_base)
 
 # Pool aparte y chico para la telemetría: con los roles separados, la conexión
 # de lectura no puede insertar y la de telemetría no puede leer.
-pool_telemetria_global <- NULL
-
-get_pool_telemetria <- function() {
-  if (is.null(pool_telemetria_global)) {
-    if (!nzchar(pg_password_telemetria)) stop("Definir PGPASSWORD para la telemetría del dashboard.")
-    pool_telemetria_global <<- dbPool(
-      RPostgres::Postgres(),
-      host = pg_host,
-      port = pg_port,
-      user = pg_user_telemetria,
-      password = pg_password_telemetria,
-      dbname = pg_db,
-      connect_timeout = as.character(pg_connect_timeout),
-      application_name = "dashboard_noticias_telemetria",
-      minSize = 0,
-      maxSize = 2,
-      onCreate = function(con) {
-        # Un INSERT de telemetría nunca debe retener el proceso.
-        tryCatch(dbExecute(con, "SET statement_timeout = '5s'"),
-                 error = function(e) message("Aviso: no se pudo fijar statement_timeout (telemetría): ", e$message))
-      }
-    )
-  }
-  pool_telemetria_global
-}
+PROVEEDOR_POOL_TELEMETRIA <- nuevo_proveedor_pool(function() {
+  if (!nzchar(pg_password_telemetria)) stop("Definir PGPASSWORD para la telemetría del dashboard.")
+  dbPool(
+    RPostgres::Postgres(),
+    host = pg_host,
+    port = pg_port,
+    user = pg_user_telemetria,
+    password = pg_password_telemetria,
+    dbname = pg_db,
+    connect_timeout = as.character(pg_connect_timeout),
+    application_name = "dashboard_noticias_telemetria",
+    minSize = 0,
+    maxSize = 2,
+    onCreate = function(con) {
+      # Un INSERT de telemetría nunca debe retener el proceso.
+      tryCatch(dbExecute(con, "SET statement_timeout = '5s'"),
+               error = function(e) message("Aviso: no se pudo fijar statement_timeout (telemetría): ", e$message))
+    }
+  )
+})
+get_pool_telemetria <- PROVEEDOR_POOL_TELEMETRIA$obtener
 
 onStop(function() {
-  if (!is.null(pool_global)) poolClose(pool_global)
-  if (!is.null(pool_telemetria_global)) poolClose(pool_telemetria_global)
+  if (!is.null(PROVEEDOR_POOL$actual())) poolClose(PROVEEDOR_POOL$actual())
+  if (!is.null(PROVEEDOR_POOL_TELEMETRIA$actual())) poolClose(PROVEEDOR_POOL_TELEMETRIA$actual())
 })

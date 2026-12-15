@@ -33,6 +33,8 @@ fluidPage(
     )
   ),
   p(class = "dashboard-subtitle", `data-i18n` = "page.subtitle", i18n_tr("page.subtitle", lang)),
+  # Vacío salvo cuando la base de datos no responde (servidor/01_estado.R).
+  uiOutput("aviso_base"),
   div(id = "main-layout-wrapper",
     sidebarLayout(
       sidebarPanel(
