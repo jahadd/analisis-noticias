@@ -33,6 +33,16 @@ i18n_strings <- list(
 
   "language.label" = list(es = "Idioma", en = "Language"),
 
+  # Aviso cuando PostgreSQL no responde (funciones/base_datos.R)
+  "db.unavailable.title" = list(
+    es = "No pudimos conectar con la base de datos.",
+    en = "We couldn't connect to the database."
+  ),
+  "db.unavailable.body" = list(
+    es = "Los gráficos y tablas se cargarán solos cuando vuelva a responder; no hace falta recargar la página.",
+    en = "Charts and tables will load on their own once it responds again; there is no need to reload the page."
+  ),
+
   # ── Pestaña Tendencias ──────────────────────────────────────────────────
   "trends.card.unique_words" = list(es = "Palabras únicas en el período", en = "Unique words in the period"),
   "trends.card.top_word" = list(es = "Palabra más mencionada", en = "Most mentioned word"),

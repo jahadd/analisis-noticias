@@ -64,10 +64,10 @@ Los resultados permiten construir una red de conceptos donde los nodos son térm
 
 ## Dashboard
 
-El dashboard (`dashboard/app.R`) consulta los resultados pre-calculados directamente desde PostgreSQL. Incluye tres secciones:
+El dashboard (`dashboard/`, ver [dashboard/README.md](dashboard/README.md)) consulta los resultados pre-calculados directamente desde PostgreSQL. Incluye tres secciones:
 
 - **Tendencias** — evolución temporal de términos seleccionados, ranking de los 30 términos más frecuentes en el período y buscador de noticias por palabra clave
-- **Medios** — comparación de frecuencias entre fuentes y red de co-ocurrencias interactiva (visNetwork)
+- **Medios** — comparación de frecuencias entre fuentes y red de co-ocurrencias interactiva (igraph + plotly)
 - **Más información** — descripción del proyecto y listado de fuentes
 
 ---
@@ -76,7 +76,7 @@ El dashboard (`dashboard/app.R`) consulta los resultados pre-calculados directam
 
 ```
 ├── run_pipeline.sh       # Orquestador principal: scraping + análisis
-├── schema.sql            # Estructura de la base de datos (15 tablas)
+├── schema.sql            # Esquema base de la base de datos (= migrations/0001)
 ├── funciones.R           # Funciones compartidas entre todos los scripts
 ├── stopwords.R           # Palabras excluidas del análisis
 │
@@ -84,6 +84,9 @@ El dashboard (`dashboard/app.R`) consulta los resultados pre-calculados directam
 ├── scraping/             # Scrapers por fuente, basados en prensa_chile
 ├── dashboard/            # Aplicación Shiny de visualización
 ├── scripts/              # Utilidades auxiliares
+├── migrations/           # Cambios versionados del esquema (0001, 0002, ...)
+├── tests/                # Pruebas testthat y comprobación SQL del esquema
+├── .github/workflows/    # CI: sintaxis, lintr, pruebas, esquema y arranque del dashboard
 └── docs/                 # Documentación técnica detallada
 ```
 
@@ -91,7 +94,7 @@ El dashboard (`dashboard/app.R`) consulta los resultados pre-calculados directam
 
 ## Requisitos técnicos
 
-- **R ≥ 4.2** con los paquetes: `tidytext`, `DBI`, `RPostgres`, `furrr`, `shiny`, `ggplot2`, `plotly`, `visNetwork`
+- **R ≥ 4.2** con los paquetes: `tidytext`, `DBI`, `RPostgres`, `furrr`, `shiny`, `ggplot2`, `plotly`, `igraph`, `pool`, `dplyr`
 - **PostgreSQL** como base de datos
 - **Ollama** (opcional) con el modelo `qwen2.5:3b` para clasificación de sentimiento; si no está disponible se usa el léxico NRC de forma automática
 
@@ -111,6 +114,15 @@ Configurar las credenciales de base de datos en un archivo `.env` (ver `.env.exa
 # Lanzar el dashboard
 Rscript -e "shiny::runApp('dashboard', port = 3838)"
 ```
+
+## Esquema y pruebas
+
+- El esquema se cambia solo con un archivo nuevo en `migrations/` (ver [migrations/README.md](migrations/README.md)); `schema.sql` queda como el esquema base.
+- Pruebas de las funciones puras del dashboard: `Rscript tests/testthat.R` (desde la raíz).
+- Estilo: `Rscript -e 'lintr::lint_dir(".")'` con las reglas de `.lintr`.
+- Antes de aplicar migraciones en un servidor: `scripts/comparar_vistas_materializadas.sh <base>` dice si sus vistas materializadas coinciden con las de `migrations/` (ver [migrations/README.md](migrations/README.md)).
+- El CI (`.github/workflows/ci.yml`) corre lo anterior, aplica las migraciones en un PostgreSQL vacío, revisa `tests/sql/esquema_esperado.sql`, prueba el script de vistas y que la telemetría vieja no se toca (`tests/sql/probar_*.sh`), rechaza migraciones que borren datos, revisa que la documentación cite archivos que existen y todas las variables de entorno (`tests/docs/revisar_documentacion.sh`), comprueba que el dashboard arranca y responde, y que con la base apagada muestra el aviso y se recupera sola.
+- Decisiones vigentes del dashboard (caché de 10 minutos, `%` y `_` como letras, aviso de base caída, telemetría): [dashboard/README.md](dashboard/README.md#comportamiento-decidido-diciembre-2026).
 
 ---
 

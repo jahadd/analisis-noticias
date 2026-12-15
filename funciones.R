@@ -163,13 +163,13 @@ intentar <- function(x, nombre = "prueba") {
 
 
 revisar_resultados <- function(ruta) {
-  walk(list.dirs(ruta, full.names = T, recursive = F), ~{
+  walk(list.dirs(ruta, full.names = TRUE, recursive = FALSE), ~{
     Sys.sleep(0.05)
     #x_carpeta <- carpetas[1]
     x_carpeta <- .x
     
     revision <- x_carpeta |> 
-      list.files(full.names = T) |> 
+      list.files(full.names = TRUE) |> 
       file.info() |> 
       tibble::tibble() |> 
       filter(size > 10000)
@@ -204,7 +204,7 @@ revisar_url <- function(url) {
     httr::status_code() |> 
     try()
   
-  if (class(estado) != "integer") return(NULL)
+  if (!is.integer(estado)) return(NULL)
   
   message(url, " (estado: ", estado, ")") |> try()
   
@@ -288,7 +288,7 @@ limpiar_texto <- function(x) {
 revisar_scraping <- function(data) {
   try({
     message(paste("listo", deparse(substitute(data)), "-", lubridate::now()))
-    if ("tbl" %in% class(data)) message(paste(nrow(data), "noticias obtenidas"))
+    if (inherits(data, "tbl")) message(paste(nrow(data), "noticias obtenidas"))
   })
 }
 

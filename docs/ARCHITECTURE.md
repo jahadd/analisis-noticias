@@ -41,7 +41,7 @@ Vistas SQL (creadas automáticamente):
   titulos_terminos_por_medio──┐
   titulos_ngramas_por_medio ──┴──▶ terminos_unificados_por_medio
 
-[dashboard/app.R] ← solo lectura de todas las tablas anteriores
+[dashboard/] ← solo lectura de todas las tablas anteriores
 ```
 
 **Orden de ejecución en el pipeline:**
@@ -51,7 +51,9 @@ Vistas SQL (creadas automáticamente):
 
 ---
 
-## 3. Tablas PostgreSQL (15 tablas)
+## 3. Tablas PostgreSQL
+
+El esquema completo se arma con `migrations/` en orden (ver `migrations/README.md`); aquí se describen las tablas principales.
 
 ### `noticias` — fuente, nunca modificada por el pipeline
 
@@ -180,22 +182,25 @@ DBI::dbDisconnect(con)
 
 ---
 
-## 6. Dashboard (`dashboard/app.R`)
+## 6. Dashboard (`dashboard/`)
 
-- Pool de conexiones `pool::dbPool`, creado una vez al arrancar.
-- Vistas SQL creadas idempotentemente al inicio (`CREATE OR REPLACE VIEW`).
+- Pool de conexiones `pool::dbPool` (`dashboard/config/conexion.R`), creado la primera vez que se consulta; si la base no responde se reintenta en la consulta siguiente.
+- Base caída (`dashboard/funciones/base_datos.R`): en vez del error rojo de Shiny se muestra un aviso arriba (español o inglés) y las salidas sin datos esperan en silencio; un vigilante por proceso pregunta a la base cada 15 s y, cuando responde, las salidas se recalculan sin reiniciar el proceso.
+- Las vistas `terminos_unificados_*` las crea la migración 0004; el dashboard no crea nada en la base.
+- Lecturas con caché compartida entre sesiones (`dashboard/funciones/cache.R`, 10 minutos por defecto; decidido por Matías en diciembre de 2026).
+- Organización de archivos: ver `dashboard/README.md`.
 - **Sin distinción uni/bi/trigrama:** todo aparece unificado vía las vistas.
 - **Sin TF-IDF:** solo frecuencia absoluta.
 
 **Tabs:**
 1. **Tendencias** — evolución temporal, top 30 términos, buscador de noticias con paginación
-2. **Medios** — conceptos por fuente, términos destacados, volumen, red de co-ocurrencia (visNetwork), tono editorial
+2. **Medios** — conceptos por fuente, términos destacados, volumen, red de co-ocurrencia (igraph + plotly), tono editorial
 3. **Más información** — descripción del proyecto, lista de fuentes
 
 **Reactivos principales:**
 - `all_stopwords()` — STOPWORDS base + exclusiones del usuario en la sesión
 - `tabla_config()` — metadatos de qué tabla/columna usar según contexto
-- `red_coocurrencia()` — filtra `titulos_coocurrencia` → nodos + aristas para visNetwork
+- `red_coocurrencia()` — filtra `titulos_coocurrencia` → nodos + aristas para el gráfico plotly
 
 ---
 
