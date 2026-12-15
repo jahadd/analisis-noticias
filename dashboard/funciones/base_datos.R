@@ -31,7 +31,10 @@ nuevo_proveedor_pool <- function(crear) {
 # obtener(); FALSE si obtener() o la consulta fallan.
 base_responde <- function(obtener, consultar = function(con, sql) DBI::dbGetQuery(con, sql)) {
   tryCatch({
-    consultar(obtener(), "SELECT 1")
+    # obtener() se llama aparte: R evalúa los argumentos solo si se usan, y
+    # un consultar() que no mire la conexión no debe saltarse el intento.
+    con <- obtener()
+    consultar(con, "SELECT 1")
     TRUE
   }, error = function(e) FALSE)
 }
