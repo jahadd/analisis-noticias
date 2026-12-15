@@ -215,9 +215,17 @@ jobs:
           PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
           PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
           DASHBOARD_REINTENTO_BASE_SEGUNDOS: "1"
-        shell: Rscript {0}
+        timeout-minutes: 5
+        # Si se cuelga, timeout manda SIGINT y el manejador imprime la pila de R.
+        shell: timeout -s INT -k 30 180 Rscript {0}
         run: |
-          shiny::testServer(shiny::shinyAppDir("."), {
+          options(warn = 1)
+          paso <- function(x) message("[ci] ", x)
+          volcar_pila <- function(cond) {
+            message("[ci] interrumpido; pila de llamadas:")
+            for (llamada in sys.calls()) message("  ", paste(deparse(llamada, nlines = 1L), collapse = ""))
+          }
+          withCallingHandlers(interrupt = volcar_pila, shiny::testServer(shiny::shinyAppDir("."), {
             texto <- function(x) paste(unlist(x), collapse = " ")
             r <- tryCatch(consultar("SELECT count(*) AS n FROM noticias"), error = identity)
             stopifnot(inherits(r, "shiny.silent.error"))
@@ -225,16 +233,20 @@ jobs:
             stopifnot(isFALSE(shiny::isolate(base_ok())))
             stopifnot(grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
             # La base "vuelve": el rol ya puede entrar.
+            paso("base caída comprobada; se habilita el rol")
             estado <- system2("psql", c("-v", "ON_ERROR_STOP=1", "-q", "-c", shQuote("ALTER ROLE ci_vuelve LOGIN")))
             stopifnot(identical(as.integer(estado), 0L))
             Sys.sleep(1.5)
+            paso("elapse")
             session$elapse(1500)
+            paso("flushReact")
             session$flushReact()
+            paso("comprobaciones")
             stopifnot(isTRUE(shiny::isolate(base_ok())))
             stopifnot(!grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
             r <- consultar("SELECT count(*) AS n FROM noticias")
             stopifnot(is.data.frame(r), nrow(r) == 1L)
-          })
+          }))
           cat("recuperación sin reiniciar: ok\n")
 
       # Reinicio real del servidor con una conexión ya abierta en el pool: la
@@ -249,9 +261,17 @@ jobs:
           PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
           PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
           DASHBOARD_REINTENTO_BASE_SEGUNDOS: "1"
-        shell: Rscript {0}
+        timeout-minutes: 5
+        # Si se cuelga, timeout manda SIGINT y el manejador imprime la pila de R.
+        shell: timeout -s INT -k 30 180 Rscript {0}
         run: |
-          shiny::testServer(shiny::shinyAppDir("."), {
+          options(warn = 1)
+          paso <- function(x) message("[ci] ", x)
+          volcar_pila <- function(cond) {
+            message("[ci] interrumpido; pila de llamadas:")
+            for (llamada in sys.calls()) message("  ", paste(deparse(llamada, nlines = 1L), collapse = ""))
+          }
+          withCallingHandlers(interrupt = volcar_pila, shiny::testServer(shiny::shinyAppDir("."), {
             texto <- function(x) paste(unlist(x), collapse = " ")
             docker <- function(accion) {
               stopifnot(identical(as.integer(system2("docker", c(accion, Sys.getenv("PG_CONTENEDOR")))), 0L))
@@ -283,7 +303,7 @@ jobs:
             stopifnot(isTRUE(shiny::isolate(base_ok())))
             stopifnot(!grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
             stopifnot(is.data.frame(consultar("SELECT 3 AS x")))
-          })
+          }))
           cat("reinicio de PostgreSQL: ok\n")
 
       - name: Con la base apagada la página carga (HTTP 200)
