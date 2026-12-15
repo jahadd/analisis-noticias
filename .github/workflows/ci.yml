@@ -50,6 +50,17 @@ jobs:
       - name: La migración 0001 es schema.sql
         run: tail -n +3 migrations/0001_baseline.sql | cmp - schema.sql
 
+      # Las migraciones no borran ni reescriben datos (migrations/README.md).
+      # Decisiones de Matías: la telemetría vieja se deja tal cual y la tabla
+      # clasificacion_terminos no se borra ni se toca desde migraciones.
+      - name: Ninguna migración borra datos ni toca clasificacion_terminos
+        run: |
+          patron='\b(drop[[:space:]]+(table|materialized|view|schema|database|column)|truncate|delete[[:space:]]+from|validate[[:space:]]+constraint)\b|^[[:space:]]*update[[:space:]]|clasificacion_terminos'
+          if grep -n -i -E "$patron" migrations/*.sql; then
+            echo "Una migración borra o reescribe datos (ver migrations/README.md)."
+            exit 1
+          fi
+
       - name: Aplicar migraciones (dos veces)
         run: |
           for vuelta in 1 2; do
