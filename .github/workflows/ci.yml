@@ -234,6 +234,55 @@ jobs:
           })
           cat("recuperación sin reiniciar: ok\n")
 
+      # Reinicio real del servidor con una conexión ya abierta en el pool: la
+      # conexión rota se reemplaza (validationInterval = 15 s en
+      # config/conexion.R) y el dashboard vuelve sin reiniciar el proceso.
+      - name: Tras reiniciar PostgreSQL el dashboard vuelve solo
+        working-directory: dashboard
+        env:
+          PG_CONTENEDOR: ${{ job.services.postgres.id }}
+          PGUSER_NOTICIAS_LECTURA: ci_lectura
+          PGPASSWORD_NOTICIAS_LECTURA: ci_lectura
+          PGUSER_NOTICIAS_TELEMETRIA: ci_telemetria
+          PGPASSWORD_NOTICIAS_TELEMETRIA: ci_telemetria
+          DASHBOARD_REINTENTO_BASE_SEGUNDOS: "1"
+        shell: Rscript {0}
+        run: |
+          shiny::testServer(shiny::shinyAppDir("."), {
+            texto <- function(x) paste(unlist(x), collapse = " ")
+            docker <- function(accion) {
+              stopifnot(identical(as.integer(system2("docker", c(accion, Sys.getenv("PG_CONTENEDOR")))), 0L))
+            }
+            stopifnot(is.data.frame(consultar("SELECT 1 AS x")))
+            docker("stop")
+            r <- tryCatch(consultar("SELECT 2 AS x"), error = identity)
+            stopifnot(inherits(r, "shiny.silent.error"))
+            session$flushReact()
+            stopifnot(isFALSE(shiny::isolate(base_ok())))
+            stopifnot(grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
+            docker("start")
+            listo <- FALSE
+            for (i in seq_len(60L)) {
+              if (identical(as.integer(system2("pg_isready", "-q")), 0L)) {
+                listo <- TRUE
+                break
+              }
+              Sys.sleep(1)
+            }
+            stopifnot(listo)
+            for (i in seq_len(45L)) {
+              Sys.sleep(1)
+              session$elapse(1000)
+              session$flushReact()
+              if (isTRUE(shiny::isolate(base_ok()))) break
+            }
+            cat("segundos hasta volver:", i, "\n")
+            stopifnot(isTRUE(shiny::isolate(base_ok())))
+            stopifnot(!grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
+            stopifnot(is.data.frame(consultar("SELECT 3 AS x")))
+          })
+          cat("reinicio de PostgreSQL: ok\n")
+
       - name: Con la base apagada la página carga (HTTP 200)
         working-directory: dashboard
         env:

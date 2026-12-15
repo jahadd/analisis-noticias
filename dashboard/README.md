@@ -68,8 +68,9 @@ Abrir http://localhost:3838
   datos…" (o en inglés, según el idioma) en vez del error de Shiny; lo que ya
   estaba en la caché se sigue mostrando. Cuando la base vuelve, los gráficos
   se cargan solos, sin recargar la página ni reiniciar el proceso. Lo decidió
-  Matías. Pruebas: `tests/testthat/test-base_datos.R` y tres pasos del CI
-  (base apagada, base que vuelve, HTTP 200 con la base apagada).
+  Matías. Pruebas: `tests/testthat/test-base_datos.R` y cuatro pasos del CI
+  (base apagada, rol que entra después, reinicio real de PostgreSQL y HTTP 200
+  con la base apagada).
 - **Telemetría.** Cada valor se guarda recortado a 200 caracteres y la base
   rechaza valores nuevos de más de 1000 (migración 0007). Las filas viejas más
   largas se dejan como están (decisión de Matías); ninguna migración las

@@ -11,7 +11,7 @@ visible nuevo es el aviso cuando la base de datos no responde (decisión 35, aba
 | 32 | Caché del tablero de 10 minutos: sí. | Ya estaba (`dashboard/funciones/cache.R`, `DASHBOARD_CACHE_SEGUNDOS=600`). Un dato nuevo del pipeline puede tardar hasta 10 minutos en verse. Pruebas en `tests/testthat/test-cache.R`. |
 | 33 | Revisar las vistas materializadas antes de migrar: sí. | `scripts/comparar_vistas_materializadas.sh` (paso 3 de abajo). Probado en el CI por `tests/sql/probar_comparar_vistas.sh`. |
 | 34 | `%` y `_` en las búsquedas se buscan como letras: sí. | Ya estaba (`patron_prefijo_like()` en `dashboard/funciones/sql.R`, prueba en `tests/testthat/test-sql.R`). |
-| 35 | Mensaje amable si la base no responde: sí. | Aviso arriba, en español o inglés, en vez del error de Shiny; vuelve solo cuando la base responde, sin reiniciar el proceso (`dashboard/funciones/base_datos.R`). Pruebas en `tests/testthat/test-base_datos.R` y tres pasos del CI. |
+| 35 | Mensaje amable si la base no responde: sí. | Aviso arriba, en español o inglés, en vez del error de Shiny; vuelve solo cuando la base responde, sin reiniciar el proceso (`dashboard/funciones/base_datos.R`). Pruebas en `tests/testthat/test-base_datos.R` y cuatro pasos del CI (base apagada, rol que entra después, reinicio real de PostgreSQL y HTTP 200 con la base apagada). |
 | 36 | Telemetría vieja de más de 1000 caracteres: se deja; el tope vale para la nueva. | La migración 0007 es `NOT VALID` y ninguna migración recorta ni borra filas; lo prueba `tests/sql/probar_telemetria_vieja.sh` en el CI. |
 | 37 | `clasificacion_terminos`: no se borra. | Ninguna migración ni script del repo la toca; el CI rechaza una migración que la nombre o que borre datos. |
 
