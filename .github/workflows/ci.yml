@@ -68,6 +68,11 @@ jobs:
       - name: El script de vistas materializadas detecta diferencias
         run: bash tests/sql/probar_comparar_vistas.sh
 
+      # Decisión: la telemetría vieja de más de 1000 caracteres se deja; el
+      # tope vale solo para filas nuevas.
+      - name: Las migraciones no recortan ni borran la telemetría vieja
+        run: bash tests/sql/probar_telemetria_vieja.sh
+
       - name: Usuarios de prueba con los roles del dashboard
         run: |
           psql -v ON_ERROR_STOP=1 -q <<'SQL'
