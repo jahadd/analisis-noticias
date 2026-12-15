@@ -46,6 +46,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: La documentación cita archivos que existen y todas las variables
+        run: bash tests/docs/revisar_documentacion.sh
+
       # --- Esquema: migraciones en una base vacía, dos veces (idempotentes) ---
       - name: La migración 0001 es schema.sql
         run: tail -n +3 migrations/0001_baseline.sql | cmp - schema.sql

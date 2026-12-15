@@ -121,7 +121,7 @@ Rscript -e "shiny::runApp('dashboard', port = 3838)"
 - Pruebas de las funciones puras del dashboard: `Rscript tests/testthat.R` (desde la raíz).
 - Estilo: `Rscript -e 'lintr::lint_dir(".")'` con las reglas de `.lintr`.
 - Antes de aplicar migraciones en un servidor: `scripts/comparar_vistas_materializadas.sh <base>` dice si sus vistas materializadas coinciden con las de `migrations/` (ver [migrations/README.md](migrations/README.md)).
-- El CI (`.github/workflows/ci.yml`) corre lo anterior, aplica las migraciones en un PostgreSQL vacío, revisa `tests/sql/esquema_esperado.sql`, prueba el script de vistas y que la telemetría vieja no se toca (`tests/sql/probar_*.sh`), rechaza migraciones que borren datos, comprueba que el dashboard arranca y responde, y que con la base apagada muestra el aviso y se recupera sola.
+- El CI (`.github/workflows/ci.yml`) corre lo anterior, aplica las migraciones en un PostgreSQL vacío, revisa `tests/sql/esquema_esperado.sql`, prueba el script de vistas y que la telemetría vieja no se toca (`tests/sql/probar_*.sh`), rechaza migraciones que borren datos, revisa que la documentación cite archivos que existen y todas las variables de entorno (`tests/docs/revisar_documentacion.sh`), comprueba que el dashboard arranca y responde, y que con la base apagada muestra el aviso y se recupera sola.
 - Decisiones vigentes del dashboard (caché de 10 minutos, `%` y `_` como letras, aviso de base caída, telemetría): [dashboard/README.md](dashboard/README.md#comportamiento-decidido-diciembre-2026).
 
 ---
