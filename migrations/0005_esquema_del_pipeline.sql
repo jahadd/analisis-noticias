@@ -10,8 +10,8 @@
 -- Todo es idempotente y no borra ni reescribe datos: en una base que ya
 -- tiene estos objetos no cambia nada. Las vistas materializadas solo se
 -- crean si no existen (su definición en producción no estaba en el repo;
--- la de aquí reproduce lo que el dashboard consulta: término, primer día del
--- mes y frecuencia sumada).
+-- la de aquí reproduce el orden de columnas ya usado en producción: fecha,
+-- fuente (cuando aplica), término y frecuencia sumada).
 
 CREATE TABLE IF NOT EXISTS analisis_cobertura (
     analisis   VARCHAR(40) NOT NULL,
@@ -39,11 +39,11 @@ DO $$
 BEGIN
   IF to_regclass('public.mv_terminos_mensuales') IS NULL THEN
     CREATE MATERIALIZED VIEW mv_terminos_mensuales AS
-      SELECT termino,
-             date_trunc('month', fecha)::date AS fecha,
+      SELECT date_trunc('month', fecha)::date AS fecha,
+             termino,
              SUM(frecuencia)::integer AS frecuencia
       FROM titulos_terminos_diarios
-      GROUP BY termino, date_trunc('month', fecha)::date;
+      GROUP BY date_trunc('month', fecha)::date, termino;
     CREATE INDEX idx_mv_terminos_mensuales_fecha ON mv_terminos_mensuales (fecha, termino);
     CREATE INDEX idx_mv_terminos_mensuales_termino ON mv_terminos_mensuales (termino);
     COMMENT ON MATERIALIZED VIEW mv_terminos_mensuales IS
@@ -52,12 +52,12 @@ BEGIN
 
   IF to_regclass('public.mv_terminos_por_medio_mensuales') IS NULL THEN
     CREATE MATERIALIZED VIEW mv_terminos_por_medio_mensuales AS
-      SELECT termino,
-             date_trunc('month', fecha)::date AS fecha,
+      SELECT date_trunc('month', fecha)::date AS fecha,
              fuente,
+             termino,
              SUM(frecuencia)::integer AS frecuencia
       FROM titulos_terminos_por_medio
-      GROUP BY termino, date_trunc('month', fecha)::date, fuente;
+      GROUP BY date_trunc('month', fecha)::date, fuente, termino;
     CREATE INDEX idx_mv_terminos_por_medio_mensuales_fecha_fuente
       ON mv_terminos_por_medio_mensuales (fecha, fuente);
     CREATE INDEX idx_mv_terminos_por_medio_mensuales_termino
