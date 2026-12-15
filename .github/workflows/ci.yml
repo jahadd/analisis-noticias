@@ -251,7 +251,22 @@ jobs:
               "done"))), wait = FALSE)
             stopifnot(isTRUE(shiny::isolate(base_ok())))
             paso("aviso_base")
-            stopifnot(!grepl("base de datos", texto(output$aviso_base), fixed = TRUE))
+            privado <- session$.__enclos_env__$private
+            paso(paste("shiny", as.character(utils::packageVersion("shiny"))))
+            print(names(privado))
+            print(str(privado$outs$aviso_base, max.level = 2))
+            # Diagnóstico: si leer la salida no termina en 20 s, se corta con
+            # un error y se imprime la pila en el momento del corte.
+            aviso <- withCallingHandlers({
+              setTimeLimit(elapsed = 20, transient = TRUE)
+              on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
+              texto(output$aviso_base)
+            }, error = function(e) {
+              message("[ci] error al leer aviso_base: ", conditionMessage(e))
+              for (llamada in sys.calls()) message("  ", paste(deparse(llamada, nlines = 1L), collapse = ""))
+            })
+            setTimeLimit(elapsed = Inf)
+            stopifnot(!grepl("base de datos", aviso, fixed = TRUE))
             paso("consultar")
             r <- consultar("SELECT count(*) AS n FROM noticias")
             paso("resultado")
