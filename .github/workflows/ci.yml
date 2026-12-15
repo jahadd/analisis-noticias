@@ -62,6 +62,12 @@ jobs:
       - name: El esquema tiene lo que el dashboard consulta
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/esquema_esperado.sql
 
+      # scripts/comparar_vistas_materializadas.sh es el paso previo a migrar en
+      # producción; aquí se prueba con una base propia en la que se cambia una
+      # vista a propósito.
+      - name: El script de vistas materializadas detecta diferencias
+        run: bash tests/sql/probar_comparar_vistas.sh
+
       - name: Usuarios de prueba con los roles del dashboard
         run: |
           psql -v ON_ERROR_STOP=1 -q <<'SQL'
