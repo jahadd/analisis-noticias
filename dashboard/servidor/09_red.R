@@ -19,7 +19,7 @@
   observe({
     req(input$fuente_red)
     f <- fechas()
-    top <- tryCatch(consultar("
+    top <- consultar("
       SELECT t, SUM(n) AS total FROM (
         SELECT termino_a AS t, n FROM titulos_coocurrencia
           WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
@@ -27,7 +27,7 @@
         SELECT termino_b, n FROM titulos_coocurrencia
           WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
       ) x GROUP BY t ORDER BY total DESC LIMIT 300",
-      params = list(input$fuente_red, f$start, f$end))$t, error = function(e) character(0))
+      params = list(input$fuente_red, f$start, f$end))$t
     sel <- isolate(red_foco())
     top <- setdiff(top, all_stopwords())
     red_opciones(top)
@@ -105,9 +105,7 @@
         LIMIT 400
       ) entre_vecinos
     ")
-    d <- tryCatch(
-      consultar(q, params = c(base_params, as.list(planos), as.list(sw))),
-      error = function(e) data.frame(termino_a = character(), termino_b = character(), peso = integer()))
+    d <- consultar(q, params = c(base_params, as.list(planos), as.list(sw)))
     if (nrow(d) == 0L) return(d)
     d$peso <- as.numeric(d$peso)
     # Juntar las variantes de cada palabra elegida bajo esa palabra.
@@ -139,41 +137,36 @@
     ph_sw <- marcadores(6L, length(sw))
     q <- paste0("
       WITH sw_list(w) AS (SELECT unnest(ARRAY[", ph_sw, "]::text[])),
+      pares AS MATERIALIZED (
+        SELECT termino_a, termino_b, SUM(n) AS peso, COUNT(*) AS ocurrencias
+        FROM titulos_coocurrencia
+        WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
+          AND termino_a NOT IN (SELECT w FROM sw_list)
+          AND termino_b NOT IN (SELECT w FROM sw_list)
+        GROUP BY termino_a, termino_b
+      ),
       top_terminos AS (
-        SELECT termino_a AS t FROM titulos_coocurrencia
-          WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
-          AND termino_a NOT IN (SELECT w FROM sw_list)
-          AND termino_b NOT IN (SELECT w FROM sw_list)
+        SELECT termino_a AS t, ocurrencias FROM pares
         UNION ALL
-        SELECT termino_b FROM titulos_coocurrencia
-          WHERE fuente = $1 AND fecha BETWEEN $2 AND $3
-          AND termino_a NOT IN (SELECT w FROM sw_list)
-          AND termino_b NOT IN (SELECT w FROM sw_list)
+        SELECT termino_b, ocurrencias FROM pares
       ),
       nodos_top AS (
-        SELECT t, COUNT(*) AS freq FROM top_terminos GROUP BY t ORDER BY freq DESC LIMIT $5
+        SELECT t, SUM(ocurrencias) AS freq FROM top_terminos GROUP BY t ORDER BY freq DESC LIMIT $5
       )
-      SELECT tc.termino_a, tc.termino_b, SUM(tc.n) AS peso
-      FROM titulos_coocurrencia tc
-      JOIN nodos_top na ON na.t = tc.termino_a
-      JOIN nodos_top nb ON nb.t = tc.termino_b
-      WHERE tc.fuente = $1 AND tc.fecha BETWEEN $2 AND $3
-      AND tc.termino_a NOT IN (SELECT w FROM sw_list)
-      AND tc.termino_b NOT IN (SELECT w FROM sw_list)
-      GROUP BY tc.termino_a, tc.termino_b
-      HAVING SUM(tc.n) >= $4
+      SELECT p.termino_a, p.termino_b, p.peso
+      FROM pares p
+      JOIN nodos_top na ON na.t = p.termino_a
+      JOIN nodos_top nb ON nb.t = p.termino_b
+      WHERE p.peso >= $4
       ORDER BY peso DESC
       LIMIT 500
     ")
-    tryCatch(
-      consultar(q, params = c(
+    consultar(q, params = c(
         list(input$fuente_red, f$start, f$end,
              as.integer(input$umbral_coocurrencia),
              as.integer(input$max_nodos_red)),
         as.list(sw)
-      )),
-      error = function(e) data.frame(termino_a = character(), termino_b = character(), peso = integer())
-    )
+      ))
   })
 
   output$red_coocurrencia_plotly <- renderPlotly({
